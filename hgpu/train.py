@@ -481,11 +481,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.threads:
         torch.set_num_threads(args.threads)
     cfg = load_config()
-    runs = expand_many(cfg, args.exp, args.scale)
+    runs = [r for r in expand_many(cfg, args.exp, args.scale) if args.algo is None or r.algo == args.algo]
     timing = [r for r in runs if r.variant == TIMING_VARIANT]
     if timing:
         print(f"skipping {len(timing)} TIMING runs: they measure one run on one CPU, train them with src.train")
-    runs = [r for r in runs if r.variant != TIMING_VARIANT and (args.algo is None or r.algo == args.algo)]
+    runs = [r for r in runs if r.variant != TIMING_VARIANT]
     groups = plan_groups(runs, args.scale, cfg, Path(args.results), args.max_runs)
     print(f"{sum(map(len, groups))} runs to train in {len(groups)} groups on {args.device}", flush=True)
     start = time.perf_counter()

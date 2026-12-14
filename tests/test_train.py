@@ -279,3 +279,8 @@ def test_a_run_deleted_after_a_marked_finish_is_not_reported_finished(tmp_path, 
     with pytest.raises(ValueError, match=SEEDS[1].run_id):
         GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run()
     assert is_done(first)
+
+
+def test_the_timing_runs_skipped_are_those_of_the_algorithm_asked(tmp_path, capsys):
+    assert htrain.main(["--scale", "full", "--exp", "TIMING", "--algo", "ppo", "--results", str(tmp_path)]) == 0
+    assert "skipping 1 TIMING runs" in capsys.readouterr().out
