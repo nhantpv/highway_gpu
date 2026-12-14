@@ -1,0 +1,58 @@
+"""The batched simulator reproduces highway-v0 bit for bit: every field of every vehicle after every step."""
+import numpy as np
+import pytest
+import torch
+
+from hgpu.scene import SceneSpawner
+from hgpu.sim import Simulator
+from src.config import load_config
+from src.envs.make_env import EnvSpec, make_env
+from tests.helpers import road_state
+
+ACTION_P = [0.15, 0.4, 0.15, 0.15, 0.15]   # LANE_LEFT, IDLE, LANE_RIGHT, FASTER, SLOWER
+
+
+def assert_same_state(sim_state: dict, ref: dict, where: str) -> None:
+    for key, want in ref.items():
+        got = sim_state[key]
+        assert got.shape == want.shape, (where, key, got.shape, want.shape)
+        bad = ~((got == want) | (np.isnan(got) & np.isnan(want)))
+        assert not bad.any(), (where, key, np.flatnonzero(bad)[:5], got[bad][:5], want[bad][:5])
+
+
+def run_against_highway(slots: list[tuple[str, int]], steps: int, action_seed: int) -> None:
+    cfg = load_config()
+    envs = [make_env(EnvSpec(d, "default", False, "kinematics"), cfg) for d, _ in slots]
+    scenes = []
+    for env, (density, seed) in zip(envs, slots):
+        env.reset(seed=seed)
+        scenes.append(SceneSpawner(cfg, density).reset(seed=seed))
+    sim = Simulator(n_max=max(s.n for s in scenes), lanes=4, device="cpu", exact=True)
+    state = sim.load(scenes)
+    rng = np.random.default_rng(action_seed)
+    alive = [True] * len(slots)
+    for t in range(steps):
+        actions = rng.choice(5, size=len(slots), p=ACTION_P)
+        sim.step(state, torch.as_tensor(actions))
+        for b, env in enumerate(envs):
+            if not alive[b]:
+                continue
+            _, _, terminated, truncated, _ = env.unwrapped.step(int(actions[b]))
+            assert_same_state(sim.read(state, b), road_state(env.unwrapped.road), f"slot {b} {slots[b]} step {t}")
+            alive[b] = not (terminated or truncated)
+
+
+def test_one_medium_episode_matches_highway_v0():
+    run_against_highway([("medium", 7)], steps=40, action_seed=0)
+
+
+def test_a_mixed_batch_matches_highway_v0_step_by_step():
+    slots = [("low", 1), ("medium", 2), ("high", 3), ("high", 4), ("medium", 5), ("low", 6)]
+    run_against_highway(slots, steps=40, action_seed=1)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("block", range(8))
+def test_many_episodes_match_highway_v0(block):
+    slots = [(("low", "medium", "high")[k % 3], 100 + 10 * block + k) for k in range(9)]
+    run_against_highway(slots, steps=40, action_seed=block)

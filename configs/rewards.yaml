@@ -1,0 +1,45 @@
+default:
+  kind: env
+A:
+  kind: weighted
+  normalize: affine01
+  weights:
+    speed: 1.0
+    progress: 0.5
+    collision: -1.0
+B:
+  kind: weighted
+  normalize: affine01
+  weights:
+    speed: 0.3
+    collision: -5.0
+    ttc: -0.5
+    lane_change: -0.1
+C:
+  kind: weighted
+  normalize: affine01
+  weights: {speed: 0.6, collision: -2.0, ttc: -0.2, lane_change: -0.05, speed_change: -0.05}
+C_wc0.5:
+  kind: weighted
+  normalize: affine01
+  weights: {speed: 0.6, collision: -0.5, ttc: -0.2, lane_change: -0.05, speed_change: -0.05}
+C_wc1:
+  kind: weighted
+  normalize: affine01
+  weights: {speed: 0.6, collision: -1.0, ttc: -0.2, lane_change: -0.05, speed_change: -0.05}
+C_wc5:
+  kind: weighted
+  normalize: affine01
+  weights: {speed: 0.6, collision: -5.0, ttc: -0.2, lane_change: -0.05, speed_change: -0.05}
+C_wc10:
+  kind: weighted
+  normalize: affine01
+  weights: {speed: 0.6, collision: -10.0, ttc: -0.2, lane_change: -0.05, speed_change: -0.05}
+B_scale:
+  kind: weighted
+  normalize: scale
+  weights: {speed: 0.3, collision: -5.0, ttc: -0.5, lane_change: -0.1}
+C_scale:
+  kind: weighted
+  normalize: scale
+  weights: {speed: 0.6, collision: -2.0, ttc: -0.2, lane_change: -0.05, speed_change: -0.05}

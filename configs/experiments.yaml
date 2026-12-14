@@ -1,0 +1,36 @@
+decision_rule: paired_diff
+scales:
+  smoke: {total_steps: 2000, seeds_main: [0, 1], seeds_sweep: [0], eval_episodes: 5, curve_points: 3, curve_episodes: 3}
+  calib: {total_steps: 30000, seeds_main: [0], seeds_sweep: [0], eval_episodes: 20, curve_points: 15, curve_episodes: 10}
+  calib_long: {total_steps: 100000, seeds_main: [0], seeds_sweep: [0], eval_episodes: 20, curve_points: 20, curve_episodes: 10}
+  calib_T: {total_steps: 200000, seeds_main: [0], seeds_sweep: [0], eval_episodes: 50, curve_points: 20, curve_episodes: 10, snapshot_steps: [100000, 120000, 150000]}
+  full: {total_steps: 200000, seeds_main: [0, 1, 2, 3, 4], seeds_sweep: [0, 1, 2], eval_episodes: 50, curve_points: 20, curve_episodes: 10}
+experiments:
+  E1:
+    - {algos: [ddqn, ppo], rewards: [default, A, B, C], seeds: main}
+  E1_P0:
+    - {algos: [ddqn, ppo], rewards: [default, B], seeds: main}
+  E1_P1:
+    - {algos: [ddqn, ppo], rewards: [A, C], seeds: main}
+  E2:
+    - {algos: [ddqn, ppo], rewards: [C_wc0.5, C_wc1, C, C_wc5, C_wc10], seeds: main}
+  E3b:
+    - {algos: [ddqn, ppo], rewards: [C], densities: [mixed], seeds: main}
+  E4b:
+    - {algos: [ddqn, ppo], rewards: [default], shield_train: [shield, shield_pen], seeds: main}
+  E5:
+    - {algos: [ddqn], rewards: [C], variants: [default, lr1e-4, lr1e-3, gamma0.8, gamma0.99, eps0.1, eps0.5], seeds: sweep}
+    - {algos: [ppo], rewards: [C], variants: [default, lr1e-4, lr1e-3, gamma0.8, gamma0.99, clip0.1, clip0.3], seeds: sweep}
+  E3c:
+    - {algos: [ddqn, ppo], rewards: [C], densities: [low, high], seeds: main}
+  E6:
+    - {algos: [ddqn], rewards: [C], obs: [occupancy], seeds: sweep}
+  TIMING:
+    - {algos: [ddqn, ppo], rewards: [default], variants: [timing], seeds: [0]}
+  CAL:
+    - {algos: [ddqn, ppo], rewards: [default, B, C, B_scale, C_scale], seeds: [0]}
+    - {algos: [ddqn, ppo], rewards: [default], shield_train: [shield, shield_pen], seeds: [0]}
+  CAL2:
+    - {algos: [ddqn, ppo], rewards: [default], variants: [cand1, cand2, cand3], seeds: [0]}
+  CAL_T:
+    - {algos: [ddqn, ppo], rewards: [default, B, C], seeds: [0]}
