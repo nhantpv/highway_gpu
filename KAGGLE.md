@@ -19,8 +19,11 @@
      checkpoint sẽ không được dùng tiếp (trainer báo lỗi chứ không train sai).
    - **Add Input**: dataset `highway-gpu-code`. Từ phiên thứ hai: thêm cả **output của phiên trước** của chính
      notebook này (Add Input → Your Work → notebook → version mới nhất).
-   - Ở ô đầu: **phiên đầu tiên** đặt `FIRST_SESSION = True`; **từ phiên thứ hai** đặt lại `False`. Đặt sai thì
-     ô đầu dừng notebook ngay và nói lý do, nên không bao giờ có chuyện âm thầm train lại từ đầu.
+   - Ở ô đầu: **phiên đầu tiên** đặt `FIRST_SESSION = True`; **từ phiên thứ hai** đặt lại `False`. Quên gắn
+     output của phiên trước (với `False`), hoặc quên đặt lại `False` khi đã gắn nó, thì ô đầu dừng notebook ngay và
+     nói lý do. Ô đầu không phân biệt được một trường hợp: để `True` **và** quên gắn output của phiên trước; khi đó
+     notebook train lại từ đầu. Vì vậy trước mỗi phiên từ thứ hai, kiểm cả hai: output của version gần nhất đã gắn,
+     và `FIRST_SESSION = False`.
 3. Chạy lần lượt các ô:
 
    | Ô | Làm gì | Kết quả mong đợi |
@@ -28,7 +31,7 @@
    | 1. Cài thư viện | `pip install` highway-env 1.12.2, gymnasium 1.4.0, numpy 2.5.5 (torch giữ bản CUDA của Kaggle) | In ra 2 GPU T4 và đúng phiên bản |
    | 2. Tự kiểm | `selfcheck --live`: ghi highway-v0 trên chính máy Kaggle rồi chạy lại trên GPU. Không `--live`: chạy lại bản ghi của laptop | `--live` FAIL thì ô này dừng notebook (kể cả khi Save & Run All), không train. Xem mục "Nếu tự kiểm báo FAIL" |
    | 3. Đo tốc độ | Bao nhiêu bước mỗi giây với 8, 32, 73 run | Chỉ chạy ở phiên đầu (`FIRST_SESSION = True`) |
-   | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng sau `HOURS` giờ (mặc định 11); rồi gói `results` vào `results.tar` | `exit code 0` cho cả hai |
+   | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng 11 giờ sau khi phiên bắt đầu (tính cả các ô trước); rồi gói `results` vào `results.tar` | `exit code 0` cho cả hai |
    | 5. Tình trạng | Đuôi log và số run đã xong trong `results.tar` | |
 
 4. Để train chạy không cần mở trình duyệt: **Save Version → Save & Run All (Commit)**. Kaggle chạy toàn bộ
@@ -40,6 +43,9 @@
    Mỗi phiên chỉ để **một** output làm input (của version gần nhất): gỡ input của version cũ hơn, nếu không ô đầu
    báo lỗi "nhiều results.tar" trước khi chép gì; khi đó gỡ input thừa rồi chạy lại, và đừng dùng output của lần
    lỗi đó làm input.
+   Chạy tay từng ô mà lỡ gắn nhầm output cũ: đổi input sang version gần nhất rồi chạy lại ô đầu, ô đầu chép lại
+   `results.tar` đúng. Nếu ô 4 đã giải nén bản cũ, ô đầu dừng và chỉ cách: xoá thư mục `/kaggle/working/results`
+   rồi chạy lại ô đầu.
 
 Hạn mức GPU của Kaggle tính theo giờ mỗi tuần (xem ở trang Settings của tài khoản); một phiên 2×T4 dùng hết hạn
 mức nhanh như một phiên 1 GPU.
@@ -52,7 +58,7 @@ mức nhanh như một phiên 1 GPU.
 - Checkpoint của mỗi nhóm nằm ở `results/full/hgpu_groups/`, được lưu ở mỗi mốc đường học, mỗi 30 phút và khi
   hết giờ. Nhóm DDQN 73 run có checkpoint khoảng 0,8 GB vì chứa replay buffer.
 - Output của notebook chỉ giữ `results.tar` (và log), không giữ thư mục `results`: Kaggle giới hạn số file của một
-  output (khoảng 500 theo một số nguồn, Kaggle không ghi rõ), còn ma trận full ghi hơn 1 000 file. Vì vậy chỉ phần
+  output (khoảng 500 theo một số nguồn, Kaggle không ghi rõ), còn ma trận full ghi khoảng 900 file (6 file mỗi run × 149 run). Vì vậy chỉ phần
   đã train tới lúc ô 4 gói lại mới được giữ; một phiên bị Kaggle dừng trước đó không giữ tiến độ của nó, nhưng
   `results.tar` của phiên trước vẫn còn.
 - Trainer chỉ train tiếp khi code, phiên bản thư viện, cấu hình và thiết bị giống lúc bắt đầu. Nếu khác, nó dừng
