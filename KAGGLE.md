@@ -24,8 +24,8 @@
    | Ô | Làm gì | Kết quả mong đợi |
    |---|---|---|
    | 1. Cài thư viện | `pip install` highway-env 1.12.2, gymnasium 1.4.0, numpy 2.5.5 (torch giữ bản CUDA của Kaggle) | In ra 2 GPU T4 và đúng phiên bản |
-   | 2. Tự kiểm | `selfcheck --live`: ghi highway-v0 trên chính máy Kaggle rồi chạy lại trên GPU. Không `--live`: chạy lại bản ghi của laptop | Dòng cuối của `--live` phải là `PASS`. Xem mục "Nếu tự kiểm báo FAIL" |
-   | 3. Đo tốc độ | Bao nhiêu bước mỗi giây với 8, 32, 73 run | Chỉ cần chạy ở phiên đầu |
+   | 2. Tự kiểm | `selfcheck --live`: ghi highway-v0 trên chính máy Kaggle rồi chạy lại trên GPU. Không `--live`: chạy lại bản ghi của laptop | `--live` FAIL thì ô này dừng notebook (kể cả khi Save & Run All), không train. Xem mục "Nếu tự kiểm báo FAIL" |
+   | 3. Đo tốc độ | Bao nhiêu bước mỗi giây với 8, 32, 73 run | Chỉ chạy ở phiên đầu (khi chưa có `results` của phiên trước) |
    | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng sau `HOURS` giờ (mặc định 11) | `exit code 0` cho cả hai |
    | 5. Tình trạng | Đuôi log và số run đã xong | |
 
@@ -33,6 +33,8 @@
    notebook trong nền tối đa 12 giờ và lưu `/kaggle/working` làm output của version đó.
 5. Phiên sau: thêm output của version vừa xong làm input (bước 2) rồi lại **Save & Run All**. Ô 4 tự chép
    `results` của phiên trước và train tiếp từ checkpoint. Lặp lại tới khi ô 5 báo đủ 149 run xong.
+   Mỗi phiên chỉ để **một** output làm input (của version gần nhất): gỡ input của version cũ hơn, nếu không ô đầu
+   báo lỗi "nhiều thư mục results".
 
 Hạn mức GPU của Kaggle tính theo giờ mỗi tuần (xem ở trang Settings của tài khoản); một phiên 2×T4 dùng hết hạn
 mức nhanh như một phiên 1 GPU.
@@ -50,7 +52,8 @@ mức nhanh như một phiên 1 GPU.
 
 ## Nếu tự kiểm báo FAIL
 
-- `--live` FAIL: môi trường GPU không còn giống highway-v0 trên máy đó. Không train; gửi tôi toàn bộ dòng in ra.
+- `--live` FAIL: môi trường GPU không còn giống highway-v0 trên máy đó. Ô 2 dừng notebook nên không có gì được
+  train; gửi tôi toàn bộ dòng in ra.
 - Chỉ bản không `--live` FAIL (còn `--live` PASS): highway-v0 trên Kaggle tự nó cho số khác laptop ở chữ số cuối
   (numpy/BLAS của Linux khác Windows). Train vẫn đúng highway-v0, nhưng các run không lặp lại từng bit kết quả
   của laptop. Báo tôi để ghi vào design_log.

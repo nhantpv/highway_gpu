@@ -40,7 +40,6 @@ LANE_WIDTH, LANE_LENGTH, VEHICLE_LENGTH = 4.0, 10000.0, 5.0   # StraightLane def
 SPEED_LIMIT = 30.0
 MAX_SPEED, MIN_SPEED = 40.0, -40.0
 KP_A, KP_HEADING, KP_LATERAL = 1 / 0.6, 1 / 0.2, 1 / 0.6      # ControlledVehicle: 1 / TAU_*
-TAU_PURSUIT = 0.5 * 0.2
 MAX_STEERING = math.pi / 3
 TARGET_SPEEDS = (20.0, 25.0, 30.0)            # MDPVehicle.DEFAULT_TARGET_SPEEDS
 ACC_MAX, COMFORT_ACC_MAX, COMFORT_ACC_MIN = 6.0, 3.0, -5.0
@@ -79,9 +78,6 @@ class MathOps:
 
     def power(self, a, b):
         return self._numpy(np.power, a, b) if self.exact else torch.pow(a, b)
-
-    def sqrt(self, t):
-        return self._numpy(np.sqrt, t) if self.exact else torch.sqrt(t)
 
     # highway-env's 2-vector dot products, norms and polygon rotations go through BLAS, which may fuse
     # multiply-adds on some CPUs: exact mode makes the same numpy calls, batched.
@@ -291,7 +287,9 @@ class Simulator:
         valid_lane = (lane >= 0) & (lane < self.lanes)
         lane_y = self.lane_y[lane.clamp(0, self.lanes - 1)]
         xv, xi = s.x[:, None, :], torch.gather(s.x, 1, who)[:, :, None]
-        on = ((s.y[:, None, :] - lane_y[:, :, None]).abs() <= LANE_WIDTH / 2 + 1)             & (-VEHICLE_LENGTH <= xv) & (xv < LANE_LENGTH + VEHICLE_LENGTH)             & s.present[:, None, :] & (who[:, :, None] != self.col) & valid_lane[:, :, None]
+        on = (((s.y[:, None, :] - lane_y[:, :, None]).abs() <= LANE_WIDTH / 2 + 1)
+              & (-VEHICLE_LENGTH <= xv) & (xv < LANE_LENGTH + VEHICLE_LENGTH)
+              & s.present[:, None, :] & (who[:, :, None] != self.col) & valid_lane[:, :, None])
         ahead, behind = on & (xi <= xv), on & (xv < xi)
         inf = torch.tensor(math.inf, dtype=F64, device=self.device)
         front_x = torch.where(ahead, xv, inf).amin(-1, keepdim=True)
@@ -321,7 +319,7 @@ class Simulator:
         acc = torch.where(f >= 0, free - COMFORT_ACC_MAX * (q * q), free)
         return torch.where(e >= 0, acc, 0.0)
 
-    def _steering(self, target, x, y, heading, speed):
+    def _steering(self, target, y, heading, speed):
         """`ControlledVehicle.steering_control` on a straight lane (heading 0 everywhere)."""
         lateral = y - self.lane_y[target]
         lateral_speed_command = -KP_LATERAL * lateral
@@ -405,7 +403,7 @@ class Simulator:
         idm = s.present & ~s.crashed & (self.col > 0)
         s.target_lane = torch.where(idm, targets, s.target_lane)
 
-        steering = self._steering(s.target_lane, s.x, s.y, s.heading, s.speed)
+        steering = self._steering(s.target_lane, s.y, s.heading, s.speed)
         me = self.col.expand_as(s.x)
         acc = self._acceleration(s, kin, free_self, me, front)
         target_front, _ = self._neighbours(s, s.target_lane)

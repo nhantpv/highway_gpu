@@ -47,6 +47,11 @@ def _scene(rows: list[tuple], speed_index: int) -> Scene:
                  speed_index=int(speed_index))
 
 
+def level_config(cfg: ProjectConfig, level: str) -> dict:
+    """highway-v0's whole config for one density level: its defaults, then the project's settings."""
+    return {**HighwayEnv.default_config(), **cfg.env_config(level)}
+
+
 class SceneSpawner:
     """Draws the initial scenes of one environment slot, reset after reset, like `DrivingEnv` around highway-v0.
 
@@ -59,10 +64,11 @@ class SceneSpawner:
         self.current_density = "medium" if density == "mixed" else density
         self._level_rng = np.random.default_rng(0)
         self.rng: np.random.Generator | None = None
-        self.network = RoadNetwork.straight_road_network(int(cfg.env_base["lanes_count"]), speed_limit=30)
+        lanes = level_config(cfg, self.current_density)["lanes_count"]   # the same in every level (BatchEnv checks)
+        self.network = RoadNetwork.straight_road_network(int(lanes), speed_limit=30)
 
     def config(self, level: str) -> dict:
-        return {**HighwayEnv.default_config(), **self.cfg.env_config(level)}
+        return level_config(self.cfg, level)
 
     def reset(self, seed: int | None = None) -> Scene:
         if self.density == "mixed":

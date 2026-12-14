@@ -78,6 +78,9 @@ def code_version() -> dict:
     return {"commit": "unknown", "dirty": True}
 
 
+CODE_VERSION = code_version()   # likewise taken when the code was loaded
+
+
 def _group_key(run: RunSpec, cfg: ProjectConfig) -> tuple:
     if run.variant == TIMING_VARIANT:
         raise ValueError(f"{run.run_id}: TIMING runs measure the speed of one run on one CPU; train them with "
@@ -100,6 +103,29 @@ def make_groups(runs: Sequence[RunSpec], cfg: ProjectConfig, max_runs: int) -> l
 
 def group_id(runs: Sequence[RunSpec]) -> str:
     return hashlib.sha1("\n".join(sorted(r.run_id for r in runs)).encode()).hexdigest()[:12]
+
+
+def read_members(path: Path) -> dict:
+    """A group's members file: {"runs": [...]}, plus "finished": true once every run's files are written."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"group file {path} cannot be read ({e}): rewrite it as {{\"runs\": [...]}} with the "
+                         f"run_ids stored in {path.with_suffix('.pt')}, or delete both to train those runs from "
+                         f"the start") from e
+
+
+def complete_finish(members: Path, dirs: Sequence[Path]) -> None:
+    """Mark a group's runs done (their files are all written) and remove the group's files."""
+    for d in dirs:
+        if not is_done(d):
+            (d / "DONE").write_text("", encoding="utf-8")
+    ckpt = members.with_suffix(".pt")
+    for path in (ckpt, ckpt.with_name(ckpt.name + ".tmp"), members):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:  # the runs are finished: a leftover file costs only disk space
+            print(f"warning: {path} not removed ({e})", flush=True)
 
 
 def _to_record(cols: dict, i: int) -> StepRecord:
@@ -175,7 +201,7 @@ class GroupTrainer:
         for path in sorted(self.groups_dir.glob("*.json")) if self.groups_dir.is_dir() else []:
             if path == self.members:
                 continue
-            theirs = set(json.loads(path.read_text(encoding="utf-8"))["runs"])
+            theirs = set(read_members(path)["runs"])
             if theirs & mine:
                 raise ValueError(f"{sorted(theirs & mine)} also belong to another group, unfinished, whose progress "
                                  f"is in {path.with_suffix('.pt')}: run that group again (the same command as "
@@ -215,7 +241,7 @@ class GroupTrainer:
                                  f"folder to results/{self.scale}/superseded/ to give its progress up")
             if d.exists():
                 shutil.rmtree(d)
-        state = code_version()
+        state = CODE_VERSION
         trainer = {"name": "hgpu", "group": self.id, "group_runs": [r.run_id for r in self.runs],
                    "device": str(self.device), "exact": self.exact, "code_hash": CODE_HASH}
         for run, d in zip(self.runs, self.dirs):
@@ -227,7 +253,8 @@ class GroupTrainer:
                       "git_commit": state["commit"], "git_dirty": state["dirty"], "trainer": trainer}
             (d / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
         self.groups_dir.mkdir(parents=True, exist_ok=True)
-        self.members.write_text(json.dumps({"runs": [r.run_id for r in self.runs]}, indent=2), encoding="utf-8")
+        members = {"runs": [r.run_id for r in self.runs]}
+        _write_atomically(self.members, lambda f: f.write(json.dumps(members, indent=2).encode()))
 
     def _new_state(self) -> dict:
         env = BatchEnv(self.cfg, self.specs, self.device, self.exact)
@@ -258,7 +285,7 @@ class GroupTrainer:
         _write_atomically(self.ckpt, lambda f: torch.save(payload, f))
 
     def _finish(self, st: dict, trained: float) -> None:
-        for r, (run, d) in enumerate(zip(self.runs, self.dirs)):
+        for r, d in enumerate(self.dirs):
             for name, frame in self._frames(st, r).items():
                 _write_atomically(d / name, lambda f, frame=frame: frame.to_csv(f, index=False))
             _write_atomically(d / "model.pt", lambda f, r=r: st["agent"].save_run(r, f))
@@ -272,17 +299,10 @@ class GroupTrainer:
         self._mark_done()
 
     def _finishing(self) -> bool:
-        return self.members.exists() and json.loads(self.members.read_text(encoding="utf-8")).get("finished", False)
+        return self.members.exists() and read_members(self.members).get("finished", False)
 
     def _mark_done(self) -> None:
-        for d in self.dirs:
-            if not is_done(d):
-                (d / "DONE").write_text("", encoding="utf-8")
-        for path in (self.ckpt, self.ckpt.with_name(self.ckpt.name + ".tmp"), self.members):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as e:  # the runs are finished: a leftover file costs only disk space
-                print(f"warning: group {self.id}: {path.name} not removed ({e})", flush=True)
+        complete_finish(self.members, self.dirs)
 
     # -------------------------------------------------------------------------------------------- training
     def run(self, hours: float | None = None, checkpoint_minutes: float | None = 30.0,
@@ -415,12 +435,17 @@ def pending_runs(runs: Sequence[RunSpec], scale: str, cfg: ProjectConfig, result
 def plan_groups(runs: Sequence[RunSpec], scale: str, cfg: ProjectConfig, results_root: Path,
                 max_runs: int) -> list[list[RunSpec]]:
     """First the unfinished groups on disk whose runs are all asked for, as they were formed (so a group
-    continues whatever else is asked), then groups of the other unfinished runs."""
+    continues whatever else is asked), then groups of the other unfinished runs. A group whose finish stopped
+    after every run's files were written is completed whatever is asked."""
     by_id = {r.run_id: r for r in runs}
     groups_dir = Path(results_root) / scale / GROUPS
     groups, taken = [], set()
     for path in sorted(groups_dir.glob("*.json")) if groups_dir.is_dir() else []:
-        members = json.loads(path.read_text(encoding="utf-8"))["runs"]
+        info = read_members(path)
+        members = info["runs"]
+        if info.get("finished"):
+            complete_finish(path, [run_dir(results_root, scale, m) for m in members])
+            continue
         if all(m in by_id for m in members):
             groups.append([by_id[m] for m in members])
             taken.update(members)

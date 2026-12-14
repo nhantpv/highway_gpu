@@ -15,12 +15,11 @@ from __future__ import annotations
 import inspect
 import math
 
-import numpy as np
 import torch
 from highway_env.envs.common.observation import KinematicObservation, OccupancyGridObservation
 from highway_env.envs.highway_env import HighwayEnv
 
-from hgpu.scene import SceneSpawner
+from hgpu.scene import SceneSpawner, level_config
 from hgpu.sim import (F64, IDLE, LANE_LEFT, LANE_RIGHT, FASTER, SLOWER, LENGTH, WIDTH, LANE_LENGTH, VEHICLE_LENGTH,
                       MAX_SPEED, LANE_WIDTH, Simulator, State, _div, _clip, _py_max, _py_min, py_sum)
 from src.config import ProjectConfig
@@ -41,11 +40,17 @@ SHARED = {"lanes_count", "duration", "simulation_frequency", "collision_reward",
 OBSERVATIONS = {"Kinematics": KinematicObservation, "OccupancyGrid": OccupancyGridObservation}
 
 
-def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str) -> list[str]:
+def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mixed: bool = False) -> list[str]:
     """The settings of these density levels and this observation that the batch would not reproduce."""
     defaults = HighwayEnv.default_config()
-    confs = [{**defaults, **cfg.env_config(lv)} for lv in sorted(levels)]
+    confs = [level_config(cfg, lv) for lv in sorted(levels)]
     out = []
+    if mixed:   # DrivingEnv merges each episode's level into the last config: a setting of some levels carries over
+        for key in sorted(PER_SLOT | {"observation"}):
+            where = [lv for lv in MIXED_LEVELS if key in cfg.densities[lv]]
+            if where and (key == "observation" or len(where) < len(MIXED_LEVELS)):
+                out.append(f"{key} is set in the density levels {where} only: a mixed slot of DrivingEnv keeps it "
+                           f"in the next episodes")
     for key in sorted(confs[0]):
         if key in DRAWING | NOT_A_REWARD_TERM | PER_SLOT | {"observation"}:
             continue
@@ -90,12 +95,14 @@ class BatchEnv:
         self.kinematics = obs_type == "Kinematics"
         self.device = torch.device(device)
         levels = {lv for sp in specs for lv in (MIXED_LEVELS if sp.density == "mixed" else (sp.density,))}
-        problems = unsupported_settings(cfg, levels, self.obs_kind)
+        problems = unsupported_settings(cfg, levels, self.obs_kind, any(sp.density == "mixed" for sp in specs))
         if problems:
             raise ValueError("settings this batch does not reproduce (train these runs with src.train): "
                              + "; ".join(problems))
-        n_max = max(int(cfg.densities[lv]["vehicles_count"]) + 1 for lv in levels)
-        base = SceneSpawner(cfg, min(levels)).config(min(levels))
+        self.obs_count = int(cfg.observations[self.obs_kind].get("vehicles_count", 5)) if self.kinematics else 0
+        n_max = max(max(int(level_config(cfg, lv)["vehicles_count"]) + 1 for lv in levels),
+                    self.obs_count)   # Kinematics pads with absent vehicles up to its vehicles_count
+        base = level_config(cfg, min(levels))
         self.lanes = int(base["lanes_count"])
         self.sim = Simulator(n_max, self.lanes, self.device, exact, base["simulation_frequency"], base["policy_frequency"])
         self.m = self.sim.m
@@ -109,7 +116,6 @@ class BatchEnv:
         self.reward_names = sorted({sp.reward for sp in specs})
         self.reward_slot = torch.tensor([self.reward_names.index(sp.reward) for sp in specs], device=self.device)
         if self.kinematics:
-            self.obs_count = int(cfg.observations[self.obs_kind].get("vehicles_count", 5))
             self.obs_dim = self.obs_count * 5
         else:
             self.obs_dim = 4 * 11 * 11

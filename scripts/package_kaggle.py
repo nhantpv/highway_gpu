@@ -9,14 +9,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ["README.md", "KAGGLE.md", "pytest.ini", "requirements-kaggle.txt", "kaggle_notebook.ipynb", "hgpu/reference.npz"]
+CODE_DIRS = ("hgpu", "src", "configs")
 TREES = [("hgpu", "*.py"), ("src", "*.py"), ("configs", "*.yaml"), ("tests", "*.py")]
 
 
 def version() -> str:
     commit = subprocess.run(["git", "log", "-1", "--format=%H"], cwd=ROOT, capture_output=True, text=True,
                             check=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True,
-                           check=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain", "--", *CODE_DIRS], cwd=ROOT, capture_output=True,
+                           text=True, check=True).stdout.strip()   # as hgpu.train.code_version judges a checkout
     return commit + ("+dirty" if dirty else "")
 
 

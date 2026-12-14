@@ -35,8 +35,8 @@ def check_step(b, t, rec_ref, rec, obs_ref, obs, rew_ref, rew, ends_ref, ends) -
 
 
 def run_against_driving_env(specs: list[EnvSpec], seeds: list[int], steps: int, action_seed: int,
-                            reseed_every_episode: bool = False) -> None:
-    cfg = load_config()
+                            reseed_every_episode: bool = False, cfg=None) -> None:
+    cfg = cfg or load_config()
     refs = [make_env(sp, cfg) for sp in specs]
     env = BatchEnv(cfg, specs, device="cpu", exact=True)
     obs = env.reset(seeds).numpy()
@@ -148,3 +148,47 @@ def test_the_projects_settings_are_accepted():
     cfg = load_config()
     for obs in cfg.observations:
         BatchEnv(cfg, [EnvSpec(d, "default", False, obs) for d in ("low", "medium", "high", "mixed")])
+
+
+def changed_cfg(base=None, densities=None, observations=None):
+    """The project's configuration with some settings changed; None as a value removes the setting."""
+    cfg = load_config()
+    parts = {"env_base": dict(cfg.env_base), "densities": {k: dict(v) for k, v in cfg.densities.items()},
+             "observations": {k: dict(v) for k, v in cfg.observations.items()}}
+    changes = [(parts["env_base"], key, value) for key, value in (base or {}).items()]
+    changes += [(parts["densities"][lv], key, value) for (lv, key), value in (densities or {}).items()]
+    changes += [(parts["observations"][ob], key, value) for (ob, key), value in (observations or {}).items()]
+    for part, key, value in changes:
+        if value is None:
+            part.pop(key)
+        else:
+            part[key] = value
+    return dataclasses.replace(cfg, **parts)
+
+
+@pytest.mark.parametrize("key, value", [("initial_lane_id", 0), ("ego_spacing", 0.5),
+                                        ("observation", {"type": "Kinematics", "vehicles_count": 3})])
+def test_a_setting_of_some_density_levels_only_is_refused_for_mixed(key, value):
+    """DrivingEnv merges each episode's level into the last config, so such a setting carries over episodes."""
+    cfg = changed_cfg(densities={("low", key): value})
+    with pytest.raises(ValueError, match=key):
+        BatchEnv(cfg, [EnvSpec("mixed", "default", False)])
+
+
+def test_a_per_level_setting_of_every_level_matches():
+    cfg = changed_cfg(densities={("low", "initial_lane_id"): 0, ("medium", "initial_lane_id"): 1,
+                                 ("high", "initial_lane_id"): 3})
+    run_against_driving_env([EnvSpec("mixed", "default", False), EnvSpec("low", "C", True)], [14, 3], 90, 4,
+                            cfg=cfg)
+
+
+def test_lanes_and_vehicle_counts_from_the_levels_or_the_defaults_match():
+    cfg = changed_cfg(base={"vehicles_count": 25, "lanes_count": None},
+                      densities={(lv, k): v for lv in ("low", "medium", "high")
+                                 for k, v in (("lanes_count", 5), ("vehicles_count", None))})
+    run_against_driving_env([EnvSpec("mixed", "default", False), EnvSpec("high", "B", True)], [14, 5], 50, 2, cfg=cfg)
+
+
+def test_more_observed_vehicles_than_on_the_road_are_padded_like_highway_v0():
+    cfg = changed_cfg(observations={("kinematics", "vehicles_count"): 40})
+    run_against_driving_env([EnvSpec("low", "default", False)], [6], 20, 3, cfg=cfg)
