@@ -78,7 +78,8 @@ class SceneSpawner:
     def check_level(cls, cfg: ProjectConfig, level: str) -> None:
         """Draw one scene of the level with a scratch generator. A setting highway-v0 fails on (a lane count that is
         not a whole number, a density of 0...) then fails here, when the batch is built, rather than at the first
-        reset that draws the level, which in a mixed slot may come late in training."""
+        reset that draws the level, which in a mixed slot may come late in training. Only the first controlled
+        vehicle's group is drawn: more controlled vehicles are a setting the batch refuses, not an error."""
         probe = cls(cfg, level)
         probe.rng = np.random.default_rng(0)
         probe._spawn(probe.config(level))
@@ -92,7 +93,10 @@ class SceneSpawner:
             self.rng = seeding.np_random(seed)[0]
         if self.rng is None:
             raise ValueError("the first reset of a slot needs a seed")
-        return self._spawn(self.config(self.current_density))
+        conf = self.config(self.current_density)
+        if len(near_split(conf["vehicles_count"], num_bins=conf["controlled_vehicles"])) != 1:   # as highway-v0
+            raise ValueError("only one controlled vehicle is supported")
+        return self._spawn(conf)
 
     def _create_random(self, positions: list, speed: float | None, lane_id: int | None, spacing: float):
         """`Vehicle.create_random`: the lane and speed draws, then the spacing behind the farthest vehicle."""
@@ -114,8 +118,6 @@ class SceneSpawner:
 
     def _spawn(self, conf: dict) -> Scene:
         per_controlled = near_split(conf["vehicles_count"], num_bins=conf["controlled_vehicles"])   # as highway-v0
-        if len(per_controlled) != 1:
-            raise ValueError("only one controlled vehicle is supported")
         net, positions, rows = self.network, [], []
         position, heading, speed = self._create_random(positions, 25.0, conf["initial_lane_id"], conf["ego_spacing"])
         lane = net.get_closest_lane_index(position, heading)

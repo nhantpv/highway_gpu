@@ -317,3 +317,26 @@ def test_reward_settings_torch_cannot_hold_as_scalars_match(base):
     """highway-env meets these numbers with Python or numpy floats, which convert any bool or int to a float."""
     run_against_driving_env([EnvSpec("medium", "default", False), EnvSpec("mixed", "C", True)], [3, 14], 6, 2,
                             cfg=changed_cfg(base=base))
+
+
+@pytest.mark.parametrize("base", [{"high_speed_reward": "4e-1"}, {"collision_reward": "-1e0"},
+                                  {"right_lane_reward": "1e-1"}])
+def test_reward_settings_written_as_text_fail_as_in_the_original(base):
+    """PyYAML reads 4e-1 as text; highway-env's `setting * term` then fails at the first step."""
+    cfg, spec = changed_cfg(base={**base, "normalize_reward": False}), EnvSpec("medium", "default", False)
+    env = make_env(spec, cfg)
+    env.reset(seed=1)
+    with pytest.raises(TypeError):
+        env.step(1)
+    batch = BatchEnv(cfg, [spec])
+    batch.reset([1])
+    with pytest.raises(TypeError):
+        batch.step(torch.tensor([1]))
+
+
+def test_a_shared_setting_of_another_type_in_some_level_is_refused():
+    """Equal values of other types can add up differently: 2**53 + 1 plus 1, or plus 1.0."""
+    cfg = changed_cfg(base={"high_speed_reward": 2 ** 53 + 1},
+                      densities={("low", "right_lane_reward"): 1, ("high", "right_lane_reward"): 1.0})
+    with pytest.raises(ValueError, match="right_lane_reward"):
+        BatchEnv(cfg, [EnvSpec("low", "default", False), EnvSpec("high", "default", False)])
