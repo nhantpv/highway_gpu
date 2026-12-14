@@ -108,3 +108,15 @@ def test_py_sum_is_pythons_float_sum():
         same = [g == w or (math.isnan(g) and math.isnan(w)) for g, w in zip(got, want)]
         signs = [math.copysign(1, g) == math.copysign(1, w) for g, w in zip(got, want) if g == 0]
         assert all(same) and all(signs), (n, [(r, g, w) for r, g, w, s in zip(block, got, want, same) if not s][:3])
+
+
+def test_py_sum_adds_left_to_right_before_python_3_12(monkeypatch):
+    import functools
+    import operator
+    import hgpu.sim as sim
+    monkeypatch.setattr(sim, "COMPENSATED_SUM", False)
+    rows = [[1e16, 1.0, 1.0], [0.6, -0.0, -0.020227428832383066, -0.0, -0.05], [-0.0]]
+    for row in rows:
+        got = sim.py_sum([torch.tensor([v], dtype=torch.float64) for v in row]).item()
+        want = functools.reduce(operator.add, row, 0)
+        assert got == want and math.copysign(1, got) == math.copysign(1, want), (row, got, want)

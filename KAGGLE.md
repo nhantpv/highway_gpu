@@ -1,0 +1,68 @@
+# Chạy highway_gpu trên Kaggle (2×T4)
+
+## Chuẩn bị một lần trên laptop
+
+1. Tạo gói: `python scripts/package_kaggle.py` → `dist/highway_gpu_kaggle.zip`, khoảng 3 MB.
+   Gói có code, cấu hình, bản ghi highway-v0 của laptop (`hgpu/reference.npz`), test và notebook.
+2. Trên Kaggle: **Datasets → New Dataset**, kéo thả file zip, đặt tên, ví dụ `highway-gpu-code`, chọn **Private**.
+   Kaggle tự giải nén zip.
+3. Tài khoản phải xác minh số điện thoại thì mới bật được GPU và Internet.
+
+## Mỗi phiên
+
+1. **Code → New Notebook → File → Import Notebook**, chọn `kaggle_notebook.ipynb` trong gói (chỉ cần lần đầu;
+   các phiên sau mở lại notebook đó).
+2. Ở bảng bên phải:
+   - **Accelerator: GPU T4 x2**
+   - **Internet: On** (để `pip install` các phiên bản đã ghim)
+   - **Environment: Pin to original environment**. Nếu Kaggle đổi image giữa các phiên, phiên bản thư viện đổi và
+     checkpoint sẽ không được dùng tiếp (trainer báo lỗi chứ không train sai).
+   - **Add Input**: dataset `highway-gpu-code`. Từ phiên thứ hai: thêm cả **output của phiên trước** của chính
+     notebook này (Add Input → Your Work → notebook → version mới nhất).
+3. Chạy lần lượt các ô:
+
+   | Ô | Làm gì | Kết quả mong đợi |
+   |---|---|---|
+   | 1. Cài thư viện | `pip install` highway-env 1.12.2, gymnasium 1.4.0, numpy 2.5.5 (torch giữ bản CUDA của Kaggle) | In ra 2 GPU T4 và đúng phiên bản |
+   | 2. Tự kiểm | `selfcheck --live`: ghi highway-v0 trên chính máy Kaggle rồi chạy lại trên GPU. Không `--live`: chạy lại bản ghi của laptop | Dòng cuối của `--live` phải là `PASS`. Xem mục "Nếu tự kiểm báo FAIL" |
+   | 3. Đo tốc độ | Bao nhiêu bước mỗi giây với 8, 32, 73 run | Chỉ cần chạy ở phiên đầu |
+   | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng sau `HOURS` giờ (mặc định 11) | `exit code 0` cho cả hai |
+   | 5. Tình trạng | Đuôi log và số run đã xong | |
+
+4. Để train chạy không cần mở trình duyệt: **Save Version → Save & Run All (Commit)**. Kaggle chạy toàn bộ
+   notebook trong nền tối đa 12 giờ và lưu `/kaggle/working` làm output của version đó.
+5. Phiên sau: thêm output của version vừa xong làm input (bước 2) rồi lại **Save & Run All**. Ô 4 tự chép
+   `results` của phiên trước và train tiếp từ checkpoint. Lặp lại tới khi ô 5 báo đủ 149 run xong.
+
+Hạn mức GPU của Kaggle tính theo giờ mỗi tuần (xem ở trang Settings của tài khoản); một phiên 2×T4 dùng hết hạn
+mức nhanh như một phiên 1 GPU.
+
+## Ghi chú về cách chạy
+
+- Ba nhóm: 73 run DDQN, 73 run PPO, 3 run DDQN với OccupancyGrid (E6). Tiến trình DDQN chạy nhóm 73 rồi nhóm 3.
+  Mọi run của một nhóm tiến cùng nhau, nên các run trong nhóm xong cùng lúc. Muốn có P0 sớm như kế hoạch
+  (E1_P0 trước), đổi `EXPS = ["E1_P0"]` ở ô 4 cho phiên đầu.
+- Checkpoint của mỗi nhóm nằm ở `results/full/hgpu_groups/`, được lưu ở mỗi mốc đường học, mỗi 30 phút và khi
+  hết giờ. Nhóm DDQN 73 run có checkpoint khoảng 0,8 GB vì chứa replay buffer.
+- Trainer chỉ train tiếp khi code, phiên bản thư viện, cấu hình và thiết bị giống lúc bắt đầu. Nếu khác, nó dừng
+  và nói lý do; không xoá gì.
+- TIMING không chạy ở đây: hai run đó đo tốc độ một run trên một CPU, chạy bằng `src.train` của m2_rl_project.
+
+## Nếu tự kiểm báo FAIL
+
+- `--live` FAIL: môi trường GPU không còn giống highway-v0 trên máy đó. Không train; gửi tôi toàn bộ dòng in ra.
+- Chỉ bản không `--live` FAIL (còn `--live` PASS): highway-v0 trên Kaggle tự nó cho số khác laptop ở chữ số cuối
+  (numpy/BLAS của Linux khác Windows). Train vẫn đúng highway-v0, nhưng các run không lặp lại từng bit kết quả
+  của laptop. Báo tôi để ghi vào design_log.
+- Python của Kaggle < 3.12: `sum()` của Python cộng khác (không bù sai số); code đã theo đúng trình thông dịch
+  đang chạy, `--live` vẫn phải PASS.
+
+## Khi xong: đưa kết quả về m2_rl_project
+
+1. Ở trang notebook, tab **Output** của version cuối → tải `results/`.
+2. Chép `results/full/runs/<run_id>/` vào `m2_rl_project/results/full/runs/`. Không chép `hgpu_groups/`
+   (chỉ có khi còn nhóm chưa xong).
+3. Ở m2_rl_project, `scripts.run_matrix --scale full --exp ... --dry-run` phải báo các run đó là `done`
+   (config.json khớp cấu hình). Rồi đánh giá và vẽ hình như kế hoạch (`scripts.evaluate_matrix`, `make_figures`).
+   `config.json` của mỗi run có mục `trainer` ghi `hgpu`, thiết bị, chế độ và nhóm; `git_commit` là commit của
+   highway_gpu.
