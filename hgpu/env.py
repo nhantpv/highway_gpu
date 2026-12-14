@@ -64,8 +64,11 @@ def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mi
     cls = OBSERVATIONS[ob["type"]]
     params = inspect.signature(cls.__init__).parameters
     for key, value in ob.items():
-        if key == "type" or (cls is KinematicObservation and (key == "vehicles_count" or
-                                                              (key == "features" and value == cls.FEATURES))):
+        if cls is KinematicObservation and key == "vehicles_count":
+            if not isinstance(value, int) or value < 1:   # 0 is degenerate in highway-v0, a float fails there
+                out.append("observation vehicles_count: only a whole number of at least 1 is reproduced")
+            continue
+        if key == "type" or (cls is KinematicObservation and key == "features" and value == cls.FEATURES):
             continue
         if value != params[key].default:
             out.append(f"observation {key}: only the default {params[key].default!r} is reproduced")
@@ -324,7 +327,7 @@ class BatchEnv:
                   [-2 * MAX_SPEED, 2 * MAX_SPEED])
         cols = [table[..., 0]] + [_clip(_lmap(table[..., k + 1], r, [-1, 1]), -1, 1) for k, r in enumerate(ranges)]
         table = torch.stack(cols, -1)
-        present = torch.cat([torch.ones_like(chosen[:, :1]), chosen], 1)
+        present = torch.cat([torch.ones(s.batch, 1, dtype=torch.bool, device=self.device), chosen], 1)  # ego row
         return torch.where(present[..., None], table, 0.0).to(torch.float32)
 
     def _occupancy(self, s: State) -> torch.Tensor:

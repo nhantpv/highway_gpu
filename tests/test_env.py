@@ -129,7 +129,8 @@ UNSUPPORTED = [("base", "policy_frequency", 2), ("low", "duration", 10), ("high"
                ("base", "offroad_terminal", True), ("base", "neighbour_vehicles_connected_lanes", True),
                ("kinematics", "see_behind", True), ("kinematics", "clip", False),
                ("kinematics", "features_range", {"x": [-100, 100]}), ("kinematics", "order", "shuffled"),
-               ("occupancy", "grid_step", [2, 2]), ("occupancy", "as_image", True)]
+               ("occupancy", "grid_step", [2, 2]), ("occupancy", "as_image", True),
+               ("kinematics", "vehicles_count", 0), ("kinematics", "vehicles_count", 5.0)]
 
 
 @pytest.mark.parametrize("where, key, value", UNSUPPORTED)
@@ -192,3 +193,26 @@ def test_lanes_and_vehicle_counts_from_the_levels_or_the_defaults_match():
 def test_more_observed_vehicles_than_on_the_road_are_padded_like_highway_v0():
     cfg = changed_cfg(observations={("kinematics", "vehicles_count"): 40})
     run_against_driving_env([EnvSpec("low", "default", False)], [6], 20, 3, cfg=cfg)
+
+
+def test_observations_may_have_other_names():
+    cfg = load_config()
+    names = {"kinematics": "kin", "occupancy": "occ"}
+    cfg = dataclasses.replace(cfg, observations={names.get(k, k): v for k, v in cfg.observations.items()})
+    run_against_driving_env([EnvSpec("mixed", "default", False, "kin"), EnvSpec("low", "C", True, "kin")], [14, 3],
+                            30, 4, cfg=cfg)
+
+
+@pytest.mark.parametrize("key, value", [("lanes_count", 4.0), ("controlled_vehicles", 1.0)])
+def test_settings_highway_v0_cannot_run_fail_as_in_highway_v0(key, value):
+    cfg = changed_cfg(base={key: value})
+    spec = EnvSpec("medium", "default", False)
+    with pytest.raises(TypeError):
+        make_env(spec, cfg).reset(seed=1)
+    with pytest.raises(TypeError):
+        BatchEnv(cfg, [spec]).reset([1])
+
+
+def test_an_observation_of_the_ego_only_matches():
+    cfg = changed_cfg(observations={("kinematics", "vehicles_count"): 1})
+    run_against_driving_env([EnvSpec("low", "default", False), EnvSpec("mixed", "C", True)], [6, 14], 20, 3, cfg=cfg)
