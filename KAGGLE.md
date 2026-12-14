@@ -45,7 +45,8 @@
    lỗi đó làm input.
    Chạy tay từng ô mà lỡ gắn nhầm output cũ: đổi input sang version gần nhất rồi chạy lại ô đầu, ô đầu chép lại
    `results.tar` đúng. Nếu ô 4 đã giải nén bản cũ, ô đầu dừng và chỉ cách: xoá thư mục `/kaggle/working/results`
-   rồi chạy lại ô đầu.
+   rồi chạy lại ô đầu. Nếu ô 4 đã train xong và gói lại từ bản cũ, `results.tar` lúc này là của phiên, nên ô đầu
+   giữ nó và không báo gì: muốn train lại từ input đúng thì xoá `/kaggle/working/results.tar` rồi chạy lại ô đầu.
 
 Hạn mức GPU của Kaggle tính theo giờ mỗi tuần (xem ở trang Settings của tài khoản); một phiên 2×T4 dùng hết hạn
 mức nhanh như một phiên 1 GPU.

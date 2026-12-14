@@ -132,7 +132,8 @@ UNSUPPORTED = [("base", "policy_frequency", 2), ("low", "duration", 10), ("high"
                ("kinematics", "features_range", {"x": [-100, 100]}), ("kinematics", "order", "shuffled"),
                ("occupancy", "grid_step", [2, 2]), ("occupancy", "as_image", True),
                ("kinematics", "vehicles_count", 0), ("kinematics", "vehicles_count", 5.0),
-               ("base", "controlled_vehicles", 2)]
+               ("base", "controlled_vehicles", 2), ("base", "action", {"type": "DiscreteMetaAction", "lateral": False}),
+               ("base", "action", {"type": "DiscreteMetaAction", "target_speeds": [20, 25, 30]})]
 
 
 @pytest.mark.parametrize("where, key, value", UNSUPPORTED)
@@ -276,3 +277,11 @@ def test_a_reward_without_weights_matches():
 def test_a_negative_vehicle_count_matches():
     cfg = changed_cfg(densities={(lv, "vehicles_count"): -1 for lv in EVERY_LEVEL})
     run_against_driving_env([EnvSpec("medium", "default", False, "occupancy")], [3], 10, 1, cfg=cfg)
+
+
+@pytest.mark.parametrize("action", [{"type": "DiscreteMetaAction", "longitudinal": True, "lateral": True},
+                                    {"type": "DiscreteMetaAction", "target_speeds": None}])
+def test_an_action_written_out_with_highway_v0s_defaults_matches(action):
+    cfg = changed_cfg(base={"action": action})
+    run_against_driving_env([EnvSpec("medium", "default", False), EnvSpec("mixed", "C", True)], [3, 14], 12, 2,
+                            cfg=cfg)

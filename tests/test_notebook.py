@@ -4,6 +4,8 @@ import glob
 import json
 import os
 import re
+import shutil
+import time
 import types
 from pathlib import Path
 
@@ -54,17 +56,18 @@ class FakeSubprocess:
         return types.SimpleNamespace(wait=lambda: 0)
 
 
-def run_train_cell(namespace):
+def run_train_cell(namespace, rmtree=shutil.rmtree):
     """The train cell after the first one, with the training and `python -m hgpu.kaggle` faked: unpack makes the
     results folder, pack writes PACKED."""
     def run(*args):
         if args[:2] == ("hgpu.kaggle", "unpack"):
             os.makedirs(args[3])
+            Path(args[3], "DONE").write_bytes(b"")
         if args[:2] == ("hgpu.kaggle", "pack"):
             Path(args[3]).write_bytes(PACKED)
         return 0
     fake = FakeSubprocess()
-    namespace.update(subprocess=fake, run=run)
+    namespace.update(subprocess=fake, run=run, shutil=types.SimpleNamespace(rmtree=rmtree))
     exec(code_cells()[4], namespace)
     return fake.commands
 
@@ -108,28 +111,34 @@ def test_a_later_session_marked_as_the_first_stops_but_keeps_the_results(tmp_pat
     assert archive(root) == PREVIOUS
 
 
-def switch_input(root, data):
-    """Attach another notebook output instead of the previous one."""
+def switch_input(root, data, same_path=False):
+    """Attach another notebook output instead of the previous one: another notebook's, or another version of the
+    same notebook's output, which Kaggle may mount at the same path."""
     old = Path(root, "input", "previous", "results.tar")
+    if same_path:
+        old.write_bytes(data)
+        return
     old.unlink()
     old.parent.rmdir()
     Path(root, "input", "newer").mkdir()
     Path(root, "input", "newer", "results.tar").write_bytes(data)
 
 
-def test_an_input_switched_before_training_replaces_the_copied_archive(tmp_path):
+@pytest.mark.parametrize("same_path", [False, True])
+def test_an_input_switched_before_training_replaces_the_copied_archive(tmp_path, same_path):
     root = fake_kaggle(tmp_path)
     run_first_cell(root)
-    switch_input(root, b"the newest results.tar")
+    switch_input(root, b"the newest results.tar", same_path)
     run_first_cell(root)
     assert archive(root) == b"the newest results.tar"
 
 
-def test_an_input_switched_once_the_results_are_unpacked_stops(tmp_path):
+@pytest.mark.parametrize("same_path", [False, True])
+def test_an_input_switched_once_the_results_are_unpacked_stops(tmp_path, same_path):
     root = fake_kaggle(tmp_path)
     run_first_cell(root)
     Path(root, "working", "results").mkdir()   # the train cell unpacked the archive
-    switch_input(root, b"the newest results.tar")
+    switch_input(root, b"the newest results.tar", same_path)
     with pytest.raises(RuntimeError, match="results"):
         run_first_cell(root)
     assert archive(root) == PREVIOUS
@@ -151,3 +160,23 @@ def test_the_training_stops_in_time_for_the_session_limit(tmp_path):
     commands = run_train_cell(namespace)
     hours = [float(c[c.index("--hours") + 1]) for c in commands]
     assert len(hours) == 2 and all(8.9 < h <= 9.0 for h in hours)
+
+
+def test_a_kernel_restart_keeps_the_session_start(tmp_path):
+    root = fake_kaggle(tmp_path)
+    first = run_first_cell(root)["SESSION_START"]
+    time.sleep(0.05)
+    assert run_first_cell(root)["SESSION_START"] == first   # a new kernel: nothing kept in memory
+
+
+def test_a_removal_cut_short_leaves_no_partial_results(tmp_path):
+    """The train cell removes the results once packed; a partial folder left behind would be trained on next."""
+    def cut_short(path, **kwargs):
+        raise OSError("cut short")
+    root = fake_kaggle(tmp_path)
+    namespace = run_first_cell(root)
+    with pytest.raises(OSError):
+        run_train_cell(namespace, rmtree=cut_short)
+    assert not Path(root, "working", "results").exists()
+    run_train_cell(namespace)
+    assert [p.name for p in Path(root, "working").iterdir() if p.name.startswith("results")] == ["results.tar"]

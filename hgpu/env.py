@@ -16,6 +16,7 @@ import inspect
 import math
 
 import torch
+from highway_env.envs.common.action import DiscreteMetaAction
 from highway_env.envs.common.observation import KinematicObservation, OccupancyGridObservation
 from highway_env.envs.highway_env import HighwayEnv
 
@@ -58,6 +59,9 @@ def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mi
         if key in SHARED:
             if any(v != values[0] for v in values):
                 out.append(f"{key} differs between the density levels {sorted(levels)}")
+        elif key == "action":
+            if any(_action_value(v) != _action_value(defaults[key]) for v in values):
+                out.append(f"action: only highway-v0's default {defaults[key]!r} is reproduced")
         elif any(v != defaults[key] for v in values):
             out.append(f"{key}: only highway-v0's default {defaults[key]!r} is reproduced")
     if any(c["controlled_vehicles"] != 1 for c in confs):   # highway-v0 runs more; the batch has one ego
@@ -77,6 +81,16 @@ def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mi
         if used != default:
             out.append(f"observation {key}: only highway-v0's default {default!r} is reproduced")
     return out
+
+
+def _action_value(action: dict) -> dict:
+    """The action settings highway-env uses: a DiscreteMetaAction's parameters with their defaults filled in, so
+    that one written out with those defaults compares equal to highway-v0's."""
+    if action.get("type") != "DiscreteMetaAction":
+        return action
+    params = inspect.signature(DiscreteMetaAction.__init__).parameters
+    filled = {k: p.default for k, p in params.items() if p.default is not inspect.Parameter.empty}
+    return {**filled, **action}
 
 
 def _observation_value(cls, key: str, value, lanes):
