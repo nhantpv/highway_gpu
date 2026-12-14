@@ -1,4 +1,6 @@
 """The batched simulator reproduces highway-v0 bit for bit: every field of every vehicle after every step."""
+import dataclasses
+
 import numpy as np
 import pytest
 import torch
@@ -20,14 +22,17 @@ def assert_same_state(sim_state: dict, ref: dict, where: str) -> None:
         assert not bad.any(), (where, key, np.flatnonzero(bad)[:5], got[bad][:5], want[bad][:5])
 
 
-def run_against_highway(slots: list[tuple[str, int]], steps: int, action_seed: int) -> None:
+def run_against_highway(slots: list[tuple[str, int]], steps: int, action_seed: int, base: dict | None = None) -> None:
     cfg = load_config()
+    cfg = dataclasses.replace(cfg, env_base={**cfg.env_base, **(base or {})})
     envs = [make_env(EnvSpec(d, "default", False, "kinematics"), cfg) for d, _ in slots]
     scenes = []
     for env, (density, seed) in zip(envs, slots):
         env.reset(seed=seed)
         scenes.append(SceneSpawner(cfg, density).reset(seed=seed))
-    sim = Simulator(n_max=max(s.n for s in scenes), lanes=4, device="cpu", exact=True)
+    frequency = envs[0].unwrapped.config["simulation_frequency"]
+    sim = Simulator(n_max=max(s.n for s in scenes), lanes=cfg.env_base["lanes_count"], device="cpu", exact=True,
+                    simulation_frequency=frequency)
     state = sim.load(scenes)
     rng = np.random.default_rng(action_seed)
     alive = [True] * len(slots)
@@ -49,6 +54,14 @@ def test_one_medium_episode_matches_highway_v0():
 def test_a_mixed_batch_matches_highway_v0_step_by_step():
     slots = [("low", 1), ("medium", 2), ("high", 3), ("high", 4), ("medium", 5), ("low", 6)]
     run_against_highway(slots, steps=40, action_seed=1)
+
+
+@pytest.mark.parametrize("base", [{"lanes_count": 1}, {"lanes_count": 7},
+                                  {"simulation_frequency": 5}, {"simulation_frequency": 30}])
+def test_other_lane_counts_and_frequencies_match_highway_v0(base):
+    """Settings the batch accepts that change the dynamics: one lane leaves MOBIL no side lane and clips every lane
+    change, and another frequency changes the time step, the lane-change timers and the collision reach."""
+    run_against_highway([("low", 11), ("medium", 12), ("high", 13)], steps=40, action_seed=2, base=base)
 
 
 @pytest.mark.slow

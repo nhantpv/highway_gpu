@@ -147,10 +147,6 @@ class BatchDDQN:
         self.buf_action, self.buf_reward, self.buf_term = z(dtype=torch.int64), z(), z()
         self.ptr, self.size, self.steps = 0, 0, 0
 
-    @property
-    def runs(self) -> int:
-        return len(self.seeds)
-
     def greedy(self, obs: Tensor) -> Tensor:
         """[R, n, obs] or [R, obs] observations -> greedy actions of each run's network."""
         with torch.no_grad():
@@ -236,10 +232,6 @@ class BatchPPO:
         self.gens = [torch.Generator().manual_seed(s) for s in self.seeds]
         self.rollout: list[tuple] = []
         self._last: tuple[Tensor, Tensor] | None = None
-
-    @property
-    def runs(self) -> int:
-        return len(self.seeds)
 
     def greedy(self, obs: Tensor) -> Tensor:
         with torch.no_grad():
