@@ -131,7 +131,8 @@ UNSUPPORTED = [("base", "policy_frequency", 2), ("low", "duration", 10), ("high"
                ("kinematics", "see_behind", True), ("kinematics", "clip", False),
                ("kinematics", "features_range", {"x": [-100, 100]}), ("kinematics", "order", "shuffled"),
                ("occupancy", "grid_step", [2, 2]), ("occupancy", "as_image", True),
-               ("kinematics", "vehicles_count", 0), ("kinematics", "vehicles_count", 5.0)]
+               ("kinematics", "vehicles_count", 0), ("kinematics", "vehicles_count", 5.0),
+               ("base", "controlled_vehicles", 2)]
 
 
 @pytest.mark.parametrize("where, key, value", UNSUPPORTED)
@@ -223,13 +224,31 @@ EVERY_LEVEL = ("low", "medium", "high")
 
 
 @pytest.mark.parametrize("key, low, others, error", [("lanes_count", 4.0, 4, TypeError),
-                                                     ("vehicles_density", 0, 1.0, ZeroDivisionError),
-                                                     ("controlled_vehicles", 2, 1, ValueError)])
+                                                     ("vehicles_density", 0, 1.0, ZeroDivisionError)])
 def test_a_level_highway_v0_cannot_run_is_refused_before_any_reset(key, low, others, error):
     """In a mixed slot the original fails at the first reset that draws the level, possibly late in training."""
     cfg = changed_cfg(densities={(lv, key): low if lv == "low" else others for lv in EVERY_LEVEL})
     with pytest.raises(error):
         BatchEnv(cfg, [EnvSpec("mixed", "default", False)])
+
+
+def test_two_controlled_vehicles_in_some_level_are_refused_as_not_reproduced():
+    """highway-v0 runs them; the batch does not reproduce them, so they belong to src.train."""
+    cfg = changed_cfg(densities={(lv, "controlled_vehicles"): 2 if lv == "low" else 1 for lv in EVERY_LEVEL})
+    with pytest.raises(ValueError, match="src.train.*controlled_vehicles"):
+        BatchEnv(cfg, [EnvSpec("mixed", "default", False)])
+
+
+@pytest.mark.parametrize("obs, key, value", [
+    ("occupancy", "features", ["presence", "vx", "vy", "on_road"]), ("occupancy", "grid_step", [5, 5]),
+    ("occupancy", "grid_size", [[-27.5, 27.5], [-27.5, 27.5]]),
+    ("occupancy", "features_range", {"vx": [-80, 80], "vy": [-80, 80]}),
+    ("kinematics", "features_range", {"x": [-200, 200], "y": [-16, 16], "vx": [-80, 80], "vy": [-80, 80]}),
+    ("kinematics", "features", [])])
+def test_observation_settings_written_out_with_highway_v0s_defaults_match(obs, key, value):
+    cfg = changed_cfg(observations={(obs, key): value})
+    run_against_driving_env([EnvSpec("medium", "default", False, obs), EnvSpec("mixed", "C", True, obs)],
+                            [3, 14], 12, 2, cfg=cfg)
 
 
 def with_reward(weights, normalize):

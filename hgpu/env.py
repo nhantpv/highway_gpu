@@ -60,19 +60,40 @@ def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mi
                 out.append(f"{key} differs between the density levels {sorted(levels)}")
         elif any(v != defaults[key] for v in values):
             out.append(f"{key}: only highway-v0's default {defaults[key]!r} is reproduced")
+    if any(c["controlled_vehicles"] != 1 for c in confs):   # highway-v0 runs more; the batch has one ego
+        out.append("controlled_vehicles: only 1 is reproduced")
     ob = cfg.observations[obs_kind]
     cls = OBSERVATIONS[ob["type"]]
     params = inspect.signature(cls.__init__).parameters
+    lanes = confs[0]["lanes_count"]
     for key, value in ob.items():
         if cls is KinematicObservation and key == "vehicles_count":
             if not isinstance(value, int) or value < 1:   # 0 is degenerate in highway-v0, a float fails there
                 out.append("observation vehicles_count: only a whole number of at least 1 is reproduced")
             continue
-        if key == "type" or (cls is KinematicObservation and key == "features" and value == cls.FEATURES):
+        if key == "type":
             continue
-        if value != params[key].default:
-            out.append(f"observation {key}: only the default {params[key].default!r} is reproduced")
+        used, default = (_observation_value(cls, key, v, lanes) for v in (value, params[key].default))
+        if used != default:
+            out.append(f"observation {key}: only highway-v0's default {default!r} is reproduced")
     return out
+
+
+def _observation_value(cls, key: str, value, lanes):
+    """The value highway-env's observation uses for an option. Several default to None and fall back on class
+    constants (Kinematics features on any empty value), or, for features_range, on ranges set at the first
+    observation."""
+    if key == "features":
+        return (value or cls.FEATURES) if cls is KinematicObservation else (cls.FEATURES if value is None else value)
+    if key in ("grid_size", "grid_step"):
+        return getattr(cls, key.upper()) if value is None else value
+    if key == "features_range" and not value:
+        speed = [-2 * MAX_SPEED, 2 * MAX_SPEED]
+        if cls is KinematicObservation:
+            return {"x": [-5.0 * MAX_SPEED, 5.0 * MAX_SPEED], "y": [-LANE_WIDTH * lanes, LANE_WIDTH * lanes],
+                    "vx": speed, "vy": speed}
+        return {"vx": speed, "vy": speed}
+    return value
 
 
 def _lmap(v, x, y):

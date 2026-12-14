@@ -1,8 +1,8 @@
 """The results as one file between Kaggle sessions.
 
 A Kaggle notebook keeps /kaggle/working as its output, and the number of files an output may hold is limited (about
-500 by some accounts); the full matrix writes more than 1,000. The notebook therefore trains in a results folder that
-it packs into one tar file at the end of the session and removes; the next session unpacks it.
+500 by some accounts); the full matrix writes about 900 (6 per run, 149 runs). The notebook therefore trains in a
+results folder that it packs into one tar file at the end of the session and removes; the next session unpacks it.
 
     python -m hgpu.kaggle pack RESULTS ARCHIVE     # the results folder into one archive (replaced only when whole)
     python -m hgpu.kaggle unpack ARCHIVE RESULTS   # the archive into a new results folder
