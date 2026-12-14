@@ -151,12 +151,12 @@ class BatchEnv:
         self.kinematics = obs_type == "Kinematics"
         self.device = torch.device(device)
         levels = {lv for sp in specs for lv in (MIXED_LEVELS if sp.density == "mixed" else (sp.density,))}
-        for lv in sorted(levels):   # first: a level highway-v0 cannot run fails in src.train too, with this error
-            SceneSpawner.check_level(cfg, lv)
         problems = unsupported_settings(cfg, levels, self.obs_kind, any(sp.density == "mixed" for sp in specs))
         if problems:
             raise ValueError("settings this batch does not reproduce (train these runs with src.train): "
                              + "; ".join(problems))
+        for lv in sorted(levels):   # after the refusals: only then is each level's config the one DrivingEnv uses
+            SceneSpawner.check_level(cfg, lv)
         # src.envs.rewards divides by zero at the first step with these rewards (no weight below or above 0)
         self.divides_by_zero = [name for name in sorted({sp.reward for sp in specs})
                                 if cfg.rewards[name].kind == "weighted" and _normaliser(cfg.rewards[name]) == 0]

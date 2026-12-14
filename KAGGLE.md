@@ -71,9 +71,10 @@ mức nhanh như một phiên 1 GPU.
 
 - `--live` FAIL: môi trường GPU không còn giống highway-v0 trên máy đó. Ô 2 dừng notebook nên không có gì được
   train (`results.tar` của phiên trước vẫn có trong output); gửi tôi toàn bộ dòng in ra.
-- Chỉ bản không `--live` FAIL (còn `--live` PASS): highway-v0 trên Kaggle tự nó cho số khác laptop ở chữ số cuối
-  (numpy/BLAS của Linux khác Windows). Train vẫn đúng highway-v0, nhưng các run không lặp lại từng bit kết quả
-  của laptop. Báo tôi để ghi vào design_log.
+- Chỉ bản không `--live` FAIL (còn `--live` PASS): đây là điều dự kiến trên Kaggle. highway-v0 trên Linux tự nó cho
+  số khác laptop ở chữ số cuối (thư viện toán C của Linux làm tròn một số giá trị sin, tan, lũy thừa khác Windows).
+  Train vẫn đúng highway-v0 trên máy đó, nhưng các run không lặp lại từng bit kết quả của laptop; `src.train` chạy
+  trên Linux cũng vậy. Khi đưa kết quả về, ghi điều này vào design_log.
 - Python của Kaggle < 3.12: `sum()` của Python cộng khác (không bù sai số); code đã theo đúng trình thông dịch
   đang chạy, `--live` vẫn phải PASS.
 

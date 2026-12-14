@@ -258,8 +258,7 @@ class GroupTrainer:
         members = {"runs": [r.run_id for r in self.runs]}
         _write_atomically(self.members, lambda f: f.write(json.dumps(members, indent=2).encode()))
 
-    def _new_state(self) -> dict:
-        env = BatchEnv(self.cfg, self.specs, self.device, self.exact)
+    def _new_state(self, env: BatchEnv) -> dict:
         obs = env.reset([r.seed for r in self.runs])
         cls = AGENTS[self.algo][0]
         agent = cls(obs.shape[1], len(ACTION_NAMES), self.params, [r.seed for r in self.runs], self.total,
@@ -331,8 +330,9 @@ class GroupTrainer:
         self._check_other_groups()
         st = self._load()
         if st is None:
+            env = BatchEnv(self.cfg, self.specs, self.device, self.exact)   # a group it refuses writes nothing
             self._start_fresh()
-            st = self._new_state()
+            st = self._new_state(env)
         else:
             missing = [r.run_id for r, d in zip(self.runs, self.dirs) if not config_matches(d, r, self.scale, self.cfg)]
             if missing:   # src.train does not resume a run without its config.json either
