@@ -28,7 +28,10 @@ Not supported: TIMING runs (they measure one run on one CPU: train them with m2_
 highway-v0 setting the batch does not reproduce (for example `policy_frequency` other than 1, other vehicle types,
 action or observation options other than their defaults, or `duration` and reward settings that differ between
 the density levels of one batch): `BatchEnv` refuses them with a ValueError naming the setting, instead of
-silently simulating something else.
+silently simulating something else. An option counts as default when highway-env ends up using its default value,
+however it is written (for example `lateral: true`, or `features_range` with the ranges highway-env computes). Any
+other value is refused, even one that would not change highway-v0 (such as `include_obstacles: false` on a road
+without obstacles): each such case would need its own argument that the result stays bit for bit the same.
 
 ## Commands
 
