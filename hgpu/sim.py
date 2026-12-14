@@ -125,6 +125,17 @@ def _div(a, b):
     return torch.div(torch.as_tensor(a, dtype=F64, device=like.device), torch.as_tensor(b, dtype=F64, device=like.device))
 
 
+def py_sum(items):
+    """`sum(items)` of Python floats, element-wise: CPython 3.12+ adds them with Neumaier compensation."""
+    f = 0.0 + items[0]
+    c = torch.zeros_like(f)
+    for x in items[1:]:
+        t = f + x
+        c = c + torch.where(f.abs() >= x.abs(), (f - t) + x, (x - t) + f)
+        f = t
+    return torch.where((c != 0) & torch.isfinite(c), f + c, f)
+
+
 def _py_max(a, b):
     """Python's `max(a, b)`: b only if b > a."""
     return torch.where(b > a, b, a)
@@ -226,18 +237,19 @@ class Simulator:
         x = _div(speed - TARGET_SPEEDS[0], TARGET_SPEEDS[-1] - TARGET_SPEEDS[0])
         return _clip(torch.round(x * (len(TARGET_SPEEDS) - 1)), 0, len(TARGET_SPEEDS) - 1).to(torch.int64)
 
-    def _neighbours(self, s: State, lane: torch.Tensor):
-        """`Road.neighbour_vehicles(vehicle i, lane[b, i])` for every vehicle: (front, rear) indices, -1 if none.
+    def _neighbours(self, s: State, lane: torch.Tensor, who: torch.Tensor | None = None):
+        """`Road.neighbour_vehicles(vehicle, lane)` for vehicles `who` ([B, Q] columns, default all) on lanes
+        `lane` ([B, Q]): (front, rear) column indices, -1 if none.
 
         Front: the smallest x at or ahead, the last vehicle in list order among equals; rear: the largest x
         behind, the first among equals. Candidates are within 3 m of the lane centre (half width + margin 1).
         """
+        if who is None:
+            who = self.col.expand_as(s.x)
         valid_lane = (lane >= 0) & (lane < self.lanes)
         lane_y = self.lane_y[lane.clamp(0, self.lanes - 1)]
-        xv, xi = s.x[:, None, :], s.x[:, :, None]
-        on = ((s.y[:, None, :] - lane_y[:, :, None]).abs() <= LANE_WIDTH / 2 + 1) \
-            & (-VEHICLE_LENGTH <= xv) & (xv < LANE_LENGTH + VEHICLE_LENGTH) \
-            & s.present[:, None, :] & (self.col[None, :, None] != self.col[None, None, :]) & valid_lane[:, :, None]
+        xv, xi = s.x[:, None, :], torch.gather(s.x, 1, who)[:, :, None]
+        on = ((s.y[:, None, :] - lane_y[:, :, None]).abs() <= LANE_WIDTH / 2 + 1)             & (-VEHICLE_LENGTH <= xv) & (xv < LANE_LENGTH + VEHICLE_LENGTH)             & s.present[:, None, :] & (who[:, :, None] != self.col) & valid_lane[:, :, None]
         ahead, behind = on & (xi <= xv), on & (xv < xi)
         inf = torch.tensor(math.inf, dtype=F64, device=self.device)
         front_x = torch.where(ahead, xv, inf).amin(-1, keepdim=True)

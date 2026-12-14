@@ -1,0 +1,110 @@
+"""The batched environment reproduces the project's DrivingEnv around highway-v0, bit for bit: observations,
+rewards, episode ends and step records, through seeded and unseeded resets."""
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from hgpu.env import BatchEnv, PARTNERS, REASONS
+from src.config import load_config
+from src.envs.make_env import EnvSpec, make_env
+
+ACTION_P = [0.15, 0.4, 0.15, 0.15, 0.15]
+FLOAT_FIELDS = ("x", "dx", "speed", "v_long", "target_speed", "front_gap", "front_ttc", "env_reward")
+INT_FIELDS = ("lane", "target_lane", "proposed_action", "executed_action")
+BOOL_FIELDS = ("crashed", "lane_changed", "speed_changed")
+
+
+def same_float(a: float, b: float) -> bool:
+    return a == b or (math.isnan(a) and math.isnan(b))
+
+
+def check_step(b, t, rec_ref, rec, obs_ref, obs, rew_ref, rew, ends_ref, ends) -> None:
+    where = f"slot {b} step {t}"
+    assert obs.dtype == np.float32 and np.array_equal(obs, obs_ref), (where, "obs", np.flatnonzero(obs != obs_ref)[:5])
+    assert same_float(rew, rew_ref), (where, "reward", rew, rew_ref)
+    assert ends == ends_ref, (where, "ends", ends, ends_ref)
+    for f in FLOAT_FIELDS:
+        assert same_float(float(rec[f][b]), getattr(rec_ref, f)), (where, f, float(rec[f][b]), getattr(rec_ref, f))
+    for f in INT_FIELDS + BOOL_FIELDS:
+        assert int(rec[f][b]) == int(getattr(rec_ref, f)), (where, f, int(rec[f][b]), getattr(rec_ref, f))
+    assert REASONS[int(rec["shield_reason"][b])] == rec_ref.shield_reason, (where, "reason")
+    assert PARTNERS[int(rec["crash_partner"][b])] == rec_ref.crash_partner, (where, "partner")
+
+
+def run_against_driving_env(specs: list[EnvSpec], seeds: list[int], steps: int, action_seed: int,
+                            reseed_every_episode: bool = False) -> None:
+    cfg = load_config()
+    refs = [make_env(sp, cfg) for sp in specs]
+    env = BatchEnv(cfg, specs, device="cpu", exact=True)
+    obs = env.reset(seeds).numpy()
+    for b, (ref, seed) in enumerate(zip(refs, seeds)):
+        assert np.array_equal(obs[b], ref.reset(seed=seed)[0]), (b, "reset obs")
+    rng = np.random.default_rng(action_seed)
+    episode = [0] * len(specs)
+    for t in range(steps):
+        actions = rng.choice(5, size=len(specs), p=ACTION_P)
+        obs, rew, terminated, truncated, rec = env.step(torch.as_tensor(actions))
+        done = []
+        for b, ref in enumerate(refs):
+            o, r, te, tr, info = ref.step(int(actions[b]))
+            check_step(b, t, info["record"], rec, o, obs[b].numpy(), r, float(rew[b]),
+                       (te, tr), (bool(terminated[b]), bool(truncated[b])))
+            if te or tr:
+                done.append(b)
+        if done:
+            episode = [e + (b in done) for b, e in enumerate(episode)]
+            new_seeds = [1000 * episode[b] + seeds[b] if reseed_every_episode else None for b in done]
+            new_obs = env.reset_slots(done, new_seeds).numpy()
+            for k, b in enumerate(done):
+                assert np.array_equal(new_obs[k], refs[b].reset(seed=new_seeds[k])[0]), (b, t, "reset obs")
+
+
+def test_default_reward_without_shield_matches():
+    specs = [EnvSpec(d, "default", False) for d in ("low", "medium", "high")]
+    run_against_driving_env(specs, [11, 12, 13], steps=90, action_seed=0)
+
+
+def test_shield_rewards_and_penalty_match():
+    specs = [EnvSpec("medium", "A", True), EnvSpec("high", "B", True, penalty=0.1), EnvSpec("low", "C", False),
+             EnvSpec("medium", "C_scale", True, penalty=0.1), EnvSpec("high", "default", True)]
+    run_against_driving_env(specs, [21, 22, 23, 24, 25], steps=90, action_seed=1)
+
+
+def test_occupancy_grid_and_mixed_density_match():
+    specs = [EnvSpec("mixed", "C", False, "occupancy"), EnvSpec("medium", "default", True, "occupancy"),
+             EnvSpec("mixed", "default", False, "occupancy")]
+    run_against_driving_env(specs, [31, 32, 33], steps=90, action_seed=2, reseed_every_episode=True)
+
+
+def test_a_batch_must_share_one_observation_type():
+    with pytest.raises(ValueError, match="observation"):
+        BatchEnv(load_config(), [EnvSpec("low", "default", False), EnvSpec("low", "default", False, "occupancy")])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("block", range(4))
+def test_many_episodes_match(block):
+    rewards = ("default", "A", "B", "C")
+    specs = [EnvSpec(("low", "medium", "high", "mixed")[k % 4], rewards[(k + block) % 4], k % 2 == 0,
+                     penalty=0.1 * (k % 3 == 0)) for k in range(8)]
+    run_against_driving_env(specs, [200 + 10 * block + k for k in range(8)], steps=200, action_seed=block)
+
+
+def test_py_sum_is_pythons_float_sum():
+    """Python 3.12+ adds floats with Neumaier compensation: the rewards' `sum(...)` is not left to right."""
+    from hgpu.sim import py_sum
+    rng = np.random.default_rng(0)
+    pool = np.concatenate([rng.standard_normal(200), rng.standard_normal(200) * 1e16, [0.0, -0.0, 1.0, -1.0, 0.1,
+                           0.2, 0.3, 1e16, -1e16, 1e308, -1e308, np.inf, -np.inf]])
+    rows = [rng.choice(pool, size=int(rng.integers(1, 7))) for _ in range(5000)]
+    rows += [[0.6, -2.0 * 0.0, -0.2 * 0.10113714416191533, -0.05 * 0.0, -0.05 * 1.0], [-0.0], [-0.0, -0.0], [1e308, 1e308, -1e308]]
+    for n in range(1, 7):
+        block = [r for r in rows if len(r) == n]
+        items = [torch.tensor([float(r[i]) for r in block], dtype=torch.float64) for i in range(n)]
+        got = py_sum(items).tolist()
+        want = [sum(float(v) for v in r) for r in block]
+        same = [g == w or (math.isnan(g) and math.isnan(w)) for g, w in zip(got, want)]
+        signs = [math.copysign(1, g) == math.copysign(1, w) for g, w in zip(got, want) if g == 0]
+        assert all(same) and all(signs), (n, [(r, g, w) for r, g, w, s in zip(block, got, want, same) if not s][:3])
