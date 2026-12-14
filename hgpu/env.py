@@ -25,6 +25,7 @@ from hgpu.sim import (F64, IDLE, LANE_LEFT, LANE_RIGHT, FASTER, SLOWER, LENGTH, 
                       MAX_SPEED, LANE_WIDTH, Simulator, State, _div, _clip, _py_max, _py_min, py_sum)
 from src.config import ProjectConfig
 from src.envs.make_env import MIXED_LEVELS, EnvSpec
+from src.envs.rewards import _range as reward_range
 
 REASONS = ("", "lane_change_blocked", "faster_blocked", "emergency_brake")
 PARTNERS = ("", "front", "rear", "side")
@@ -47,11 +48,15 @@ def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mi
     confs = [level_config(cfg, lv) for lv in sorted(levels)]
     out = []
     if mixed:   # DrivingEnv merges each episode's level into the last config: a setting of some levels carries over
-        for key in sorted(PER_SLOT | {"observation"}):
+        for key in sorted(PER_SLOT):
             where = [lv for lv in MIXED_LEVELS if key in cfg.densities[lv]]
-            if where and (key == "observation" or len(where) < len(MIXED_LEVELS)):
+            if where and len(where) < len(MIXED_LEVELS):
                 out.append(f"{key} is set in the density levels {where} only: a mixed slot of DrivingEnv keeps it "
                            f"in the next episodes")
+        where = [lv for lv in MIXED_LEVELS if "observation" in cfg.densities[lv]]
+        if where:
+            out.append(f"observation is set in the density levels {where}: at each reset a mixed slot of DrivingEnv "
+                       f"observes with it instead of the run's observation")
     for key in sorted(confs[0]):
         if key in DRAWING | NOT_A_REWARD_TERM | PER_SLOT | {"observation"}:
             continue
@@ -141,9 +146,12 @@ class BatchEnv:
             SceneSpawner.check_level(cfg, lv)
         for name in sorted({sp.reward for sp in specs}):
             spec = cfg.rewards[name]
-            if spec.kind == "weighted" and spec.normalize in ("affine01", "scale") and not any(spec.weights.values()):
-                raise ZeroDivisionError(f"reward {name!r} has no non-zero weight, so its normalisation divides by "
-                                        f"zero (src.envs.rewards does too, at the first step)")
+            if spec.kind != "weighted":
+                continue
+            lo, hi = reward_range(spec.weights)
+            if {"affine01": hi - lo, "scale": max(abs(lo), hi)}.get(spec.normalize) == 0:
+                raise ZeroDivisionError(f"reward {name!r}: its normalisation divides by zero (no weight is below or "
+                                        f"above 0), as src.envs.rewards does at the first step")
         self.obs_count = int(cfg.observations[self.obs_kind].get("vehicles_count", 5)) if self.kinematics else 0
         n_max = max(max(max(int(level_config(cfg, lv)["vehicles_count"]), 0) + 1 for lv in levels),
                     self.obs_count)   # the ego and the others; Kinematics pads with absent vehicles to its count

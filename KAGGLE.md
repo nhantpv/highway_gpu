@@ -58,10 +58,11 @@ mức nhanh như một phiên 1 GPU.
   (E1_P0 trước), đổi `EXPS = ["E1_P0"]` ở ô 4 cho phiên đầu.
 - Checkpoint của mỗi nhóm nằm ở `results/full/hgpu_groups/`, được lưu ở mỗi mốc đường học, mỗi 30 phút và khi
   hết giờ. Nhóm DDQN 73 run có checkpoint khoảng 0,8 GB vì chứa replay buffer.
-- Output của notebook chỉ giữ `results.tar` (và log), không giữ thư mục `results`: Kaggle giới hạn số file của một
-  output (khoảng 500 theo một số nguồn, Kaggle không ghi rõ), còn ma trận full ghi khoảng 900 file (6 file mỗi run × 149 run). Vì vậy chỉ phần
-  đã train tới lúc ô 4 gói lại mới được giữ; một phiên bị Kaggle dừng trước đó không giữ tiến độ của nó, nhưng
-  `results.tar` của phiên trước vẫn còn.
+- Output của notebook chỉ giữ `results.tar` cùng vài file nhỏ (log, `session_start`, bản ghi của self-check), không
+  giữ thư mục `results`: Kaggle giới hạn số file của một output (khoảng 500 theo một số nguồn, Kaggle không ghi
+  rõ), còn ma trận full ghi khoảng 900 file (6 file mỗi run × 149 run). Vì vậy chỉ phần đã train tới lúc ô 4 gói
+  lại mới được giữ; một phiên bị Kaggle dừng trước đó không giữ tiến độ của nó, nhưng `results.tar` của phiên trước
+  vẫn còn.
 - Trainer chỉ train tiếp khi code, phiên bản thư viện, cấu hình và thiết bị giống lúc bắt đầu. Nếu khác, nó dừng
   và nói lý do; không xoá gì.
 - TIMING không chạy ở đây: hai run đó đo tốc độ một run trên một CPU, chạy bằng `src.train` của m2_rl_project.

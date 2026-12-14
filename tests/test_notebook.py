@@ -180,3 +180,18 @@ def test_a_removal_cut_short_leaves_no_partial_results(tmp_path):
     assert not Path(root, "working", "results").exists()
     run_train_cell(namespace)
     assert [p.name for p in Path(root, "working").iterdir() if p.name.startswith("results")] == ["results.tar"]
+
+
+def test_a_start_time_left_by_an_earlier_session_is_ignored(tmp_path):
+    """Kaggle's "Persistence: Files" carries /kaggle/working over to the next interactive session."""
+    root = fake_kaggle(tmp_path)
+    Path(root, "working", "session_start").write_text(repr(time.time() - 30 * 3600))
+    assert time.time() - run_first_cell(root)["SESSION_START"] < 60
+
+
+def test_every_cell_has_the_id_nbformat_4_5_requires():
+    nb = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+    assert (nb["nbformat"], nb["nbformat_minor"]) >= (4, 5)
+    ids = [c.get("id") for c in nb["cells"]]
+    assert all(isinstance(i, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", i) for i in ids)
+    assert len(set(ids)) == len(ids)
