@@ -122,8 +122,9 @@ def _observation_value(cls, key: str, value, lanes):
 
 
 def _lmap(v, x, y):
-    """`utils.lmap` with highway-env's operation order."""
-    return y[0] + _div((v - x[0]) * (y[1] - y[0]), x[1] - x[0])
+    """`utils.lmap` with highway-env's operation order. The differences of the range ends are Python arithmetic, as
+    there; a number meeting the float `v` becomes a float, as Python and numpy convert it (any bool or int)."""
+    return y[0] + _div((v - float(x[0])) * float(y[1] - y[0]), float(x[1] - x[0]))
 
 
 def _clip01(v):
@@ -302,10 +303,11 @@ class BatchEnv:
         forward_speed = s.speed[:, 0] * cos_h[:, 0]
         high_speed = _clip(_lmap(forward_speed, c["reward_speed_range"], [0, 1]), 0, 1)
         on_road = self._on_road(s).to(F64)
-        reward = 0 + c["collision_reward"] * crashed
-        reward = reward + c["right_lane_reward"] * right_lane
-        reward = reward + c["high_speed_reward"] * high_speed
-        reward = reward + c.get("on_road_reward", 0) * on_road
+        # `config * term` meets a Python or numpy float there, which converts the setting to a float
+        reward = 0 + float(c["collision_reward"]) * crashed
+        reward = reward + float(c["right_lane_reward"]) * right_lane
+        reward = reward + float(c["high_speed_reward"]) * high_speed
+        reward = reward + float(c.get("on_road_reward", 0)) * on_road
         if c["normalize_reward"]:
             reward = _lmap(reward, [c["collision_reward"], c["high_speed_reward"] + c["right_lane_reward"]], [0, 1])
         return reward * on_road
