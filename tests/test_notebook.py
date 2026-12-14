@@ -34,11 +34,16 @@ def fake_kaggle(tmp_path, code=True, previous=True):
     return root
 
 
+def on_fake_kaggle(source, root):
+    """The cell's /kaggle and /tmp/ paths moved under root, in one pass: root may itself contain /tmp/."""
+    return re.sub(r"/kaggle|/tmp/", lambda m: root if m.group() == "/kaggle" else f"{root}/tmp/", source)
+
+
 def run_first_cell(root, first_session=False):
     """The cell as written, on a fake /kaggle tree; glob's paths in Kaggle's (POSIX) form."""
     source, n = re.subn(r"^FIRST_SESSION = False", f"FIRST_SESSION = {first_session}", code_cells()[0], flags=re.M)
     assert n == 1
-    source = source.replace("/kaggle", root).replace("/tmp/", f"{root}/tmp/").replace("glob.glob(", "posix_glob(")
+    source = on_fake_kaggle(source, root).replace("glob.glob(", "posix_glob(")
     namespace = {"posix_glob": lambda p, **k: [x.replace(os.sep, "/") for x in glob.glob(p, **k)]}
     exec(source, namespace)
     return namespace
@@ -198,3 +203,9 @@ def test_every_cell_has_the_id_nbformat_4_5_requires():
     ids = [c.get("id") for c in nb["cells"]]
     assert all(isinstance(i, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", i) for i in ids)
     assert len(set(ids)) == len(ids)
+
+
+def test_paths_move_under_a_root_that_contains_them():
+    """On Linux pytest's temporary folders are under /tmp/."""
+    root = "/tmp/pytest-of-u/pytest-1/kaggle"
+    assert on_fake_kaggle('"/kaggle/working" "/tmp/x"', root) == f'"{root}/working" "{root}/tmp/x"'

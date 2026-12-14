@@ -307,3 +307,13 @@ def test_an_observation_set_in_every_density_level_is_refused_for_what_it_does()
 def test_a_duration_float32_cannot_hold_matches(duration):
     """highway-env compares the time with the duration in Python: in double precision, or exactly for an int."""
     run_against_driving_env([EnvSpec("low", "default", False)], [3], 6, 0, cfg=changed_cfg(base={"duration": duration}))
+
+
+@pytest.mark.parametrize("base", [{"collision_reward": False}, {"collision_reward": True},
+                                  {"reward_speed_range": [False, 30]}, {"collision_reward": -10 ** 20},
+                                  {"high_speed_reward": 10 ** 20}, {"reward_speed_range": [-10 ** 20, 30]},
+                                  {"right_lane_reward": 10 ** 20, "normalize_reward": False}])
+def test_reward_settings_torch_cannot_hold_as_scalars_match(base):
+    """highway-env meets these numbers with Python or numpy floats, which convert any bool or int to a float."""
+    run_against_driving_env([EnvSpec("medium", "default", False), EnvSpec("mixed", "C", True)], [3, 14], 6, 2,
+                            cfg=changed_cfg(base=base))
