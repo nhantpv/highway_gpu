@@ -100,3 +100,7 @@ mức nhanh như một phiên 1 GPU.
    (config.json khớp cấu hình). Rồi đánh giá và vẽ hình như kế hoạch (`scripts.evaluate_matrix`, `make_figures`).
    `config.json` của mỗi run có mục `trainer` ghi `hgpu`, thiết bị, chế độ và nhóm; `git_commit` là commit của
    highway_gpu.
+4. Hai run TIMING train bằng `src.train` của m2_rl_project nên mang commit của m2_rl_project. Vì vậy
+   `make_figures` luôn in "WARNING: results come from more than one code version" và `MANIFEST.json` ghi hai
+   commit train: đây là điều dự kiến, không phải lỗi. Ghi điều này vào design_log; cảnh báo chỉ đáng lo khi có
+   commit thứ ba.
