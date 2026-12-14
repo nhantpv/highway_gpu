@@ -12,10 +12,13 @@ floating-point operations as the reference (see hgpu/sim.py), so in exact mode t
 """
 from __future__ import annotations
 
+import inspect
 import math
 
 import numpy as np
 import torch
+from highway_env.envs.common.observation import KinematicObservation, OccupancyGridObservation
+from highway_env.envs.highway_env import HighwayEnv
 
 from hgpu.scene import SceneSpawner
 from hgpu.sim import (F64, IDLE, LANE_LEFT, LANE_RIGHT, FASTER, SLOWER, LENGTH, WIDTH, LANE_LENGTH, VEHICLE_LENGTH,
@@ -27,6 +30,41 @@ REASONS = ("", "lane_change_blocked", "faster_blocked", "emergency_brake")
 PARTNERS = ("", "front", "rear", "side")
 PERCEPTION_DISTANCE = 5.0 * MAX_SPEED
 INF = math.inf
+
+# highway-v0 settings by how the batch reproduces them; any other setting must keep HighwayEnv's default
+DRAWING = {"centering_position", "offscreen_rendering", "real_time_rendering", "render_agent", "scaling",
+           "screen_height", "screen_width", "show_trajectories"}
+NOT_A_REWARD_TERM = {"lane_change_reward"}      # highway-v0's _rewards has no lane-change term
+PER_SLOT = {"vehicles_count", "vehicles_density", "initial_lane_id", "ego_spacing", "controlled_vehicles"}  # scene
+SHARED = {"lanes_count", "duration", "simulation_frequency", "collision_reward", "high_speed_reward",
+          "right_lane_reward", "reward_speed_range", "normalize_reward"}     # read once for the whole batch
+OBSERVATIONS = {"Kinematics": KinematicObservation, "OccupancyGrid": OccupancyGridObservation}
+
+
+def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str) -> list[str]:
+    """The settings of these density levels and this observation that the batch would not reproduce."""
+    defaults = HighwayEnv.default_config()
+    confs = [{**defaults, **cfg.env_config(lv)} for lv in sorted(levels)]
+    out = []
+    for key in sorted(confs[0]):
+        if key in DRAWING | NOT_A_REWARD_TERM | PER_SLOT | {"observation"}:
+            continue
+        values = [c[key] for c in confs]
+        if key in SHARED:
+            if any(v != values[0] for v in values):
+                out.append(f"{key} differs between the density levels {sorted(levels)}")
+        elif any(v != defaults[key] for v in values):
+            out.append(f"{key}: only highway-v0's default {defaults[key]!r} is reproduced")
+    ob = cfg.observations[obs_kind]
+    cls = OBSERVATIONS[ob["type"]]
+    params = inspect.signature(cls.__init__).parameters
+    for key, value in ob.items():
+        if key == "type" or (cls is KinematicObservation and (key == "vehicles_count" or
+                                                              (key == "features" and value == cls.FEATURES))):
+            continue
+        if value != params[key].default:
+            out.append(f"observation {key}: only the default {params[key].default!r} is reproduced")
+    return out
 
 
 def _lmap(v, x, y):
@@ -47,13 +85,17 @@ class BatchEnv:
         self.cfg, self.specs = cfg, list(specs)
         self.obs_kind = specs[0].obs
         obs_type = cfg.observations[self.obs_kind]["type"]
-        if obs_type not in ("Kinematics", "OccupancyGrid"):
+        if obs_type not in OBSERVATIONS:
             raise ValueError(f"unsupported observation type {obs_type}")
         self.kinematics = obs_type == "Kinematics"
         self.device = torch.device(device)
         levels = {lv for sp in specs for lv in (MIXED_LEVELS if sp.density == "mixed" else (sp.density,))}
+        problems = unsupported_settings(cfg, levels, self.obs_kind)
+        if problems:
+            raise ValueError("settings this batch does not reproduce (train these runs with src.train): "
+                             + "; ".join(problems))
         n_max = max(int(cfg.densities[lv]["vehicles_count"]) + 1 for lv in levels)
-        base = SceneSpawner(cfg, "medium").config("medium")
+        base = SceneSpawner(cfg, min(levels)).config(min(levels))
         self.lanes = int(base["lanes_count"])
         self.sim = Simulator(n_max, self.lanes, self.device, exact, base["simulation_frequency"], base["policy_frequency"])
         self.m = self.sim.m
@@ -67,10 +109,7 @@ class BatchEnv:
         self.reward_names = sorted({sp.reward for sp in specs})
         self.reward_slot = torch.tensor([self.reward_names.index(sp.reward) for sp in specs], device=self.device)
         if self.kinematics:
-            ob = cfg.observations[self.obs_kind]
-            if list(ob["features"]) != ["presence", "x", "y", "vx", "vy"] or ob.get("absolute") or not ob.get("normalize", True):
-                raise ValueError("only the project's Kinematics settings are supported")
-            self.obs_count = int(ob["vehicles_count"])
+            self.obs_count = int(cfg.observations[self.obs_kind].get("vehicles_count", 5))
             self.obs_dim = self.obs_count * 5
         else:
             self.obs_dim = 4 * 11 * 11

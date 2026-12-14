@@ -56,3 +56,28 @@ def test_a_mixed_batch_matches_highway_v0_step_by_step():
 def test_many_episodes_match_highway_v0(block):
     slots = [(("low", "medium", "high")[k % 3], 100 + 10 * block + k) for k in range(9)]
     run_against_highway(slots, steps=40, action_seed=block)
+
+
+def test_not_zero_is_highway_envs_not_zero_in_float64():
+    from highway_env import utils
+    from hgpu.sim import _not_zero
+    values = [0.005, -0.005, 0.0, -0.0, 0.01, -0.01, 0.02, -3.0]
+    got = _not_zero(torch.tensor(values, dtype=torch.float64))
+    assert got.dtype == torch.float64 and got.tolist() == [utils.not_zero(v) for v in values]
+
+
+def test_a_nearly_stopped_vehicle_matches_highway_v0():
+    """A live vehicle below 1 cm/s steers through not_zero(speed), which the episodes above never reach."""
+    from tests.helpers import scene_from_road
+    cfg = load_config()
+    env = make_env(EnvSpec("medium", "default", False, "kinematics"), cfg)
+    env.reset(seed=7)
+    road = env.unwrapped.road
+    road.vehicles[10].speed = 0.005
+    road.vehicles[10].position[1] += 1e-6
+    sim = Simulator(n_max=len(road.vehicles), lanes=4, device="cpu", exact=True)
+    state = sim.load([scene_from_road(road)])
+    for t in range(3):
+        sim.step(state, torch.tensor([1]))
+        env.unwrapped.step(1)
+        assert_same_state(sim.read(state, 0), road_state(road), f"step {t}")
