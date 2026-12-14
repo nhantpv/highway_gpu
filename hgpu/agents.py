@@ -14,7 +14,6 @@ matrix products add in another order). Runs of one batch must share the network 
 """
 from __future__ import annotations
 
-import math
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -202,7 +201,8 @@ class BatchDDQN:
                 losses.append(loss.detach())
                 q_means.append(q.detach().mean(1))
             diag = {"loss": torch.stack(losses).mean(0), "q_mean": torch.stack(q_means).mean(0),
-                    "epsilon": torch.tensor([epsilon_at(self.steps, self.total_steps, p) for p in self.params])}
+                    "epsilon": torch.tensor([epsilon_at(self.steps, self.total_steps, p) for p in self.params],
+                                            dtype=torch.float64)}
         if self.steps % p0["target_update"] == 0:
             self.target_net.copy_from(self.q_net)
         return diag

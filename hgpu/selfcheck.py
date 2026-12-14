@@ -1,10 +1,10 @@
 """Is the batched environment, on this machine and device, the highway-v0 of the reference machine?
 
 `--record` (on the reference machine) runs the project's DrivingEnv around the real highway-v0 for a fixed set of
-slots and actions and saves every observation, reward, episode end, step record and vehicle state in
-hgpu/reference.npz. Without it, the same slots and actions run in the batched environment and every value must be
-equal, bit for bit (exact mode). The reference does not depend on this machine's numpy or BLAS: it checks the
-batched environment against the highway-v0 the project was calibrated with.
+slots and actions and saves every observation (also after the resets that follow an episode end), reward, episode
+end, step record and vehicle state in hgpu/reference.npz. Without it, the same slots and actions run in the batched
+environment and every value must be equal, bit for bit (exact mode). The reference does not depend on this
+machine's numpy or BLAS: it checks the batched environment against the highway-v0 the project was calibrated with.
 
     python -m hgpu.selfcheck --device cuda          # against the reference machine; exit code 0 if all equal
     python -m hgpu.selfcheck --device cuda --live   # against highway-v0 on this machine, recorded first
@@ -33,7 +33,7 @@ BATCHES = {
 }
 RECORD_FIELDS = ("x", "dx", "speed", "v_long", "target_speed", "front_gap", "front_ttc", "env_reward", "lane",
                  "target_lane", "proposed_action", "executed_action", "crashed", "lane_changed", "speed_changed",
-                 "shield_reason", "crash_partner")
+                 "shield_reason", "crash_partner", "t")
 VEHICLE_FIELDS = ("x", "y", "heading", "speed", "lane", "target_lane", "target_speed", "timer", "crashed", "impact_x",
                   "impact_y", "steering", "acceleration")
 N_MAX = 71
@@ -79,6 +79,7 @@ def record(path: Path = REFERENCE) -> None:
         actions = np.random.default_rng(7).choice(5, size=(STEPS, B), p=ACTION_P)
         obs0 = np.stack([env.reset(seed=s)[0] for env, s in zip(envs, seeds)])
         obs = np.zeros((STEPS, B, obs0.shape[1]), np.float32)
+        resets = np.zeros_like(obs)   # the observation of the reset after an episode ends
         reward, ends = np.zeros((STEPS, B)), np.zeros((STEPS, B, 2), bool)
         recs = np.zeros((STEPS, B, len(RECORD_FIELDS)))
         vehicles = np.full((STEPS, B, len(VEHICLE_FIELDS), N_MAX), np.nan)
@@ -93,8 +94,9 @@ def record(path: Path = REFERENCE) -> None:
                 counts[t, b], speed_index[t, b] = n, state["speed_index"][0]
                 vehicles[t, b, :, :n] = [state[f] for f in VEHICLE_FIELDS]
                 if te or tr:
-                    env.reset()
-        out.update({f"{name}_actions": actions, f"{name}_obs0": obs0, f"{name}_obs": obs, f"{name}_reward": reward,
+                    resets[t, b] = env.reset()[0]
+        out.update({f"{name}_actions": actions, f"{name}_obs0": obs0, f"{name}_obs": obs, f"{name}_resets": resets,
+                    f"{name}_reward": reward,
                     f"{name}_ends": ends, f"{name}_records": recs, f"{name}_vehicles": vehicles,
                     f"{name}_counts": counts, f"{name}_speed_index": speed_index})
     np.savez_compressed(path, **out)
@@ -135,6 +137,10 @@ def check(device: str = "cpu", exact: bool = True, path: Path = REFERENCE) -> di
                 want[f"vehicles {b}"] = ref[f"{name}_vehicles"][t, b, :, :n]
                 got[f"speed index {b}"] = state["speed_index"]
                 want[f"speed index {b}"] = ref[f"{name}_speed_index"][t, b:b + 1]
+            done = [b for b in range(len(specs)) if bool(te[b]) or bool(tr[b])]
+            if done:
+                got["reset observation"] = env.reset_slots(done, [None] * len(done)).cpu().numpy().astype(np.float64)
+                want["reset observation"] = ref[f"{name}_resets"][t, done].astype(np.float64)
             for what, value in got.items():
                 expected = want[what]
                 if value.shape != expected.shape:
@@ -147,9 +153,6 @@ def check(device: str = "cpu", exact: bool = True, path: Path = REFERENCE) -> di
                     first = first or f"step {t}: {what}"
                     diff = np.abs(value - expected)[~same]
                     worst = max(worst, float(np.nanmax(diff)) if np.isfinite(diff).any() else float("inf"))
-            done = [b for b in range(len(specs)) if bool(te[b]) or bool(tr[b])]
-            if done:
-                env.reset_slots(done, [None] * len(done))
         report[name] = {"values_differing": bad, "first": first, "largest_difference": worst}
     return report
 

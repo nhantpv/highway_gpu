@@ -190,3 +190,33 @@ def test_an_interrupted_finish_is_completed_by_the_same_command(tmp_path, monkey
         assert is_done(run_dir(root, "tiny", run.run_id))
         assert_same_outputs(outputs(tmp_path / "whole", run), outputs(root, run))
     assert not list((root / "tiny" / htrain.GROUPS).iterdir())
+
+
+def test_a_marked_finish_is_completed_whatever_the_command_asks(tmp_path, monkeypatch):
+    cfg = tiny_cfg(learning_starts=10)
+    second = run_dir(tmp_path, "tiny", SEEDS[1].run_id)
+    with monkeypatch.context() as m:
+        write_text = pathlib.Path.write_text
+        m.setattr(pathlib.Path, "write_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+                  if self == second / "DONE" else write_text(self, *a, **k))
+        with pytest.raises(OSError):
+            GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run()
+    assert htrain.plan_groups(SEEDS[1:], "tiny", cfg, tmp_path, max_runs=64) == []
+    assert is_done(second)
+    assert not list((tmp_path / "tiny" / htrain.GROUPS).iterdir())
+
+
+def test_an_unreadable_group_file_is_named(tmp_path):
+    groups = tmp_path / "tiny" / htrain.GROUPS
+    groups.mkdir(parents=True)
+    (groups / "0123456789ab.json").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="0123456789ab.json"):
+        htrain.plan_groups(SEEDS, "tiny", tiny_cfg(), tmp_path, max_runs=64)
+
+
+def test_run_config_records_the_commit_the_process_loaded(tmp_path, monkeypatch):
+    loaded = htrain.CODE_VERSION
+    monkeypatch.setattr(htrain, "code_version", lambda: {"commit": "edited while training", "dirty": True})
+    assert not GroupTrainer(SEEDS[:1], "tiny", tiny_cfg(), tmp_path).run(until_step=5)
+    config = json.loads((run_dir(tmp_path, "tiny", SEEDS[0].run_id) / "config.json").read_text(encoding="utf-8"))
+    assert (config["git_commit"], config["git_dirty"]) == (loaded["commit"], loaded["dirty"])

@@ -104,3 +104,18 @@ def test_a_batch_refuses_runs_with_different_network_shapes():
         BatchDDQN(OBS, ACTIONS, [DDQN, {**DDQN, "hidden": [32, 32]}], [0, 1], STEPS)
     with pytest.raises(ValueError, match="n_steps"):
         BatchPPO(OBS, ACTIONS, [PPO, {**PPO, "n_steps": 32}], [0, 1], STEPS)
+
+
+def test_the_epsilon_diagnostic_is_the_originals_float():
+    """epsilon does not depend on learning: curve.csv's diag_epsilon must be exactly the original's."""
+    from src.agents.ddqn import epsilon_at
+    params = [dict(DDQN, eps_decay_steps=d) for d in (150, 97)]
+    batch = BatchDDQN(OBS, ACTIONS, params, [0, 1], 1000, "cpu")
+    obs, reward, terminated, truncated = transitions(5, 40)
+    for t in range(40):
+        o = torch.as_tensor(np.stack([obs[t]] * 2))
+        diag = batch.observe(o, batch.act(o), torch.as_tensor([reward[t]] * 2), torch.as_tensor(np.stack([obs[t + 1]] * 2)),
+                             torch.as_tensor([bool(terminated[t])] * 2), torch.as_tensor([bool(truncated[t])] * 2))
+        if diag:
+            want = [epsilon_at(t + 1, 1000, p) for p in params]
+            assert diag["epsilon"].dtype == torch.float64 and diag["epsilon"].tolist() == want

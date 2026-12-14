@@ -30,7 +30,7 @@ def measure(algo: str, runs: int, device: str, exact: bool, steps: int, warmup: 
     env = BatchEnv(cfg, specs, device, exact)
     obs = env.reset(list(range(runs)))
     agent = AGENTS[algo][0](obs.shape[1], len(ACTION_NAMES), [params] * runs, list(range(runs)), 200_000, device)
-    sync = torch.cuda.synchronize if torch.device(device).type == "cuda" else (lambda: None)
+    sync = (lambda: torch.cuda.synchronize(device)) if torch.device(device).type == "cuda" else (lambda: None)
     env_time = agent_time = 0.0
     for i in range(warmup + steps):
         sync()
