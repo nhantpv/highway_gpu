@@ -5,12 +5,13 @@ IDMVehicles. Every rule of highway-env 1.12.2 used by highway-v0 is written here
 operations in the same order, so that with `exact=True` every state equals highway-env's bit for bit:
 
 * sine, cosine, tangent, arctangent, arcsine, power and square root go through numpy, as in highway-env
-  (`MathOps`; torch's CPU square root is not correctly rounded);
+  (`MathOps`; torch's CPU square root is not correctly rounded), and so do the dot products, norms and polygon
+  rotations highway-env computes with numpy's BLAS-backed matmul (`MathOps.dot2`, `norm2`, `corners`);
 * every other operation is a single IEEE operation (+, -, *, /, comparisons), which torch computes exactly like
   numpy. No fused operation (addcmul, lerp, ...) is used, and divisions go through `_div`.
 
-With `exact=False` these seven functions run on the device with torch, which is faster on a GPU but may differ from
-numpy in the last bit, so trajectories may drift apart from highway-v0 over an episode.
+With `exact=False` these `MathOps` operations run on the device with torch, which is faster on a GPU but may differ
+from numpy in the last bit, so trajectories may drift apart from highway-v0 over an episode.
 
 The rules mirrored, by highway-env source:
 * `AbstractEnv._simulate`: `simulation_frequency // policy_frequency` frames per step (15 by default); the ego's
@@ -194,8 +195,9 @@ class Simulator:
                  simulation_frequency: int = 15, policy_frequency: int = 1):
         self.n, self.lanes, self.device = int(n_max), int(lanes), torch.device(device)
         self.m = MathOps(exact)
-        self.dt = 1 / simulation_frequency
         self.frames = int(simulation_frequency // policy_frequency)
+        # highway-env divides by the frequency only inside its frame loop: no frame (frequency 0) is no division
+        self.dt = 1 / simulation_frequency if self.frames > 0 else None
         self.lane_y = torch.arange(self.lanes, device=self.device, dtype=F64) * LANE_WIDTH
         self.target_speeds = torch.tensor(TARGET_SPEEDS, dtype=F64, device=self.device)
         self.col = torch.arange(self.n, device=self.device)

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from hgpu.env import BatchEnv, PARTNERS, REASONS
+from hgpu.env import BatchEnv, PARTNERS, REASONS, unsupported_settings
 from src.config import load_config
 from src.envs.make_env import EnvSpec, make_env
 from src.envs.rewards import RewardSpec
@@ -257,7 +257,7 @@ def with_reward(weights, normalize):
     return dataclasses.replace(cfg, rewards={**cfg.rewards, "R": RewardSpec("R", "weighted", weights, normalize)})
 
 
-@pytest.mark.parametrize("weights", [{}, {"speed": 0.0}])
+@pytest.mark.parametrize("weights", [{}, {"speed": 0.0}, {"speed": float("nan")}])
 @pytest.mark.parametrize("normalize", ["scale", "affine01"])
 def test_a_reward_that_divides_by_zero_fails_as_in_the_original(weights, normalize):
     cfg, spec = with_reward(weights, normalize), EnvSpec("medium", "R", False)
@@ -285,3 +285,17 @@ def test_an_action_written_out_with_highway_v0s_defaults_matches(action):
     cfg = changed_cfg(base={"action": action})
     run_against_driving_env([EnvSpec("medium", "default", False), EnvSpec("mixed", "C", True)], [3, 14], 12, 2,
                             cfg=cfg)
+
+
+def test_a_simulation_frequency_of_0_matches():
+    """highway-env divides by the simulation frequency only inside its frame loop, which then runs no frame."""
+    cfg = changed_cfg(base={"simulation_frequency": 0})
+    run_against_driving_env([EnvSpec("medium", "default", False), EnvSpec("mixed", "C", True)], [3, 14], 6, 2,
+                            cfg=cfg)
+
+
+def test_an_observation_set_in_every_density_level_is_refused_for_what_it_does():
+    cfg = changed_cfg(densities={(lv, "observation"): {"type": "Kinematics"} for lv in EVERY_LEVEL})
+    (problem,) = [p for p in unsupported_settings(cfg, set(EVERY_LEVEL), "kinematics", mixed=True)
+                  if p.startswith("observation")]
+    assert "instead of the run's observation" in problem and "only" not in problem
