@@ -61,9 +61,9 @@ def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mi
         if key in DRAWING | NOT_A_REWARD_TERM | PER_SLOT | {"observation"}:
             continue
         values = [c[key] for c in confs]
-        if key in SHARED:
-            if any(v != values[0] for v in values):
-                out.append(f"{key} differs between the density levels {sorted(levels)}")
+        if key in SHARED:   # read from one level: equal values of other types (1, 1.0) can add up differently
+            if any(v != values[0] or repr(v) != repr(values[0]) for v in values):
+                out.append(f"{key} differs between the density levels {sorted(levels)}, in value or in type")
         elif key == "action":
             if any(_action_value(v) != _action_value(defaults[key]) for v in values):
                 out.append(f"action: only highway-v0's default {defaults[key]!r} is reproduced")
@@ -121,10 +121,16 @@ def _observation_value(cls, key: str, value, lanes):
     return value
 
 
+def _float(x):
+    """A setting as highway-env's arithmetic with a float sees it: a bool or an int converted as Python and numpy
+    convert it; anything else, such as the text PyYAML makes of 4e-1, fails with a TypeError as it does there."""
+    return x * 1.0
+
+
 def _lmap(v, x, y):
     """`utils.lmap` with highway-env's operation order. The differences of the range ends are Python arithmetic, as
-    there; a number meeting the float `v` becomes a float, as Python and numpy convert it (any bool or int)."""
-    return y[0] + _div((v - float(x[0])) * float(y[1] - y[0]), float(x[1] - x[0]))
+    there; a number meeting the float `v` becomes a float as it does there."""
+    return y[0] + _div((v - _float(x[0])) * _float(y[1] - y[0]), _float(x[1] - x[0]))
 
 
 def _clip01(v):
@@ -145,12 +151,12 @@ class BatchEnv:
         self.kinematics = obs_type == "Kinematics"
         self.device = torch.device(device)
         levels = {lv for sp in specs for lv in (MIXED_LEVELS if sp.density == "mixed" else (sp.density,))}
+        for lv in sorted(levels):   # first: a level highway-v0 cannot run fails in src.train too, with this error
+            SceneSpawner.check_level(cfg, lv)
         problems = unsupported_settings(cfg, levels, self.obs_kind, any(sp.density == "mixed" for sp in specs))
         if problems:
             raise ValueError("settings this batch does not reproduce (train these runs with src.train): "
                              + "; ".join(problems))
-        for lv in sorted(levels):
-            SceneSpawner.check_level(cfg, lv)
         # src.envs.rewards divides by zero at the first step with these rewards (no weight below or above 0)
         self.divides_by_zero = [name for name in sorted({sp.reward for sp in specs})
                                 if cfg.rewards[name].kind == "weighted" and _normaliser(cfg.rewards[name]) == 0]
@@ -304,10 +310,10 @@ class BatchEnv:
         high_speed = _clip(_lmap(forward_speed, c["reward_speed_range"], [0, 1]), 0, 1)
         on_road = self._on_road(s).to(F64)
         # `config * term` meets a Python or numpy float there, which converts the setting to a float
-        reward = 0 + float(c["collision_reward"]) * crashed
-        reward = reward + float(c["right_lane_reward"]) * right_lane
-        reward = reward + float(c["high_speed_reward"]) * high_speed
-        reward = reward + float(c.get("on_road_reward", 0)) * on_road
+        reward = 0 + _float(c["collision_reward"]) * crashed
+        reward = reward + _float(c["right_lane_reward"]) * right_lane
+        reward = reward + _float(c["high_speed_reward"]) * high_speed
+        reward = reward + _float(c.get("on_road_reward", 0)) * on_road
         if c["normalize_reward"]:
             reward = _lmap(reward, [c["collision_reward"], c["high_speed_reward"] + c["right_lane_reward"]], [0, 1])
         return reward * on_road

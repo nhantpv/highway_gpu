@@ -3,8 +3,9 @@
 `--record` (on the reference machine) runs the project's DrivingEnv around the real highway-v0 for a fixed set of
 slots and actions and saves every observation (also after the resets that follow an episode end), reward, episode
 end, step record and vehicle state in hgpu/reference.npz. Without it, the same slots and actions run in the batched
-environment and every value must be equal, bit for bit (exact mode). The reference does not depend on this
-machine's numpy or BLAS: it checks the batched environment against the highway-v0 the project was calibrated with.
+environment and every value must be equal, bit for bit (exact mode). It checks the batched environment against
+the highway-v0 the project was calibrated with. highway-v0's own numbers depend on the C math library, which rounds
+some sines, tangents and powers differently on Windows and Linux: on another operating system only --live can pass.
 
     python -m hgpu.selfcheck --device cuda          # against the reference machine; exit code 0 if all equal
     python -m hgpu.selfcheck --device cuda --live   # against highway-v0 on this machine, recorded first
