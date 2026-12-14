@@ -15,7 +15,9 @@ from __future__ import annotations
 import inspect
 import math
 
+import numpy as np
 import torch
+from highway_env import utils as highway_utils
 from highway_env.envs.common.action import DiscreteMetaAction
 from highway_env.envs.common.observation import KinematicObservation, OccupancyGridObservation
 from highway_env.envs.highway_env import HighwayEnv
@@ -164,6 +166,8 @@ class BatchEnv:
         n_max = max(max(max(int(level_config(cfg, lv)["vehicles_count"]), 0) + 1 for lv in levels),
                     self.obs_count)   # the ego and the others; Kinematics pads with absent vehicles to its count
         base = level_config(cfg, min(levels))
+        # highway-v0's reset computes its reward terms for the info: a speed range it cannot use fails there
+        highway_utils.lmap(np.float64(0.0), base["reward_speed_range"], [0, 1])
         self.lanes = int(base["lanes_count"])
         self.sim = Simulator(n_max, self.lanes, self.device, exact, base["simulation_frequency"], base["policy_frequency"])
         self.m = self.sim.m

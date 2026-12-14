@@ -31,7 +31,7 @@
    | 1. Cài thư viện | `pip install` highway-env 1.12.2, gymnasium 1.4.0, numpy 2.5.5 (torch giữ bản CUDA của Kaggle) | In ra 2 GPU T4 và đúng phiên bản |
    | 2. Tự kiểm | `selfcheck --live`: ghi highway-v0 trên chính máy Kaggle rồi chạy lại trên GPU. Không `--live`: chạy lại bản ghi của laptop | `--live` FAIL thì ô này dừng notebook (kể cả khi Save & Run All), không train. Xem mục "Nếu tự kiểm báo FAIL" |
    | 3. Đo tốc độ | Bao nhiêu bước mỗi giây với 8, 32, 73 run | Chỉ chạy ở phiên đầu (`FIRST_SESSION = True`) |
-   | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng 11 giờ sau khi phiên bắt đầu (tính cả các ô trước); rồi gói `results` vào `results.tar` | `exit code 0` cho cả hai |
+   | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng 11 giờ sau khi phiên bắt đầu (tính cả các ô trước); rồi gói `results` vào `results.tar` | `exit code 0` cho cả hai. Khác 0: xem mục "Nếu ô 4 báo exit code khác 0" |
    | 5. Tình trạng | Đuôi log và số run đã xong trong `results.tar` | |
 
 4. Để train chạy không cần mở trình duyệt: **Save Version → Save & Run All (Commit)**. Kaggle chạy toàn bộ
@@ -55,7 +55,9 @@ mức nhanh như một phiên 1 GPU.
 
 - Ba nhóm: 73 run DDQN, 73 run PPO, 3 run DDQN với OccupancyGrid (E6). Tiến trình DDQN chạy nhóm 73 rồi nhóm 3.
   Mọi run của một nhóm tiến cùng nhau, nên các run trong nhóm xong cùng lúc. Muốn có P0 sớm như kế hoạch
-  (E1_P0 trước), đổi `EXPS = ["E1_P0"]` ở ô 4 cho phiên đầu.
+  (E1_P0 trước), đổi `EXPS = ["E1_P0"]` ở ô 4 cho phiên đầu, rồi trước phiên thứ hai đặt lại
+  `EXPS = ["E1", "E2", "E3b", "E4b", "E5", "E6"]`: notebook lưu thay đổi này qua các phiên và không tự kiểm, nên
+  nếu quên, các phiên sau chỉ train 20 run E1_P0 rồi không train gì nữa.
 - Checkpoint của mỗi nhóm nằm ở `results/full/hgpu_groups/`, được lưu ở mỗi mốc đường học, mỗi 30 phút và khi
   hết giờ. Nhóm DDQN 73 run có checkpoint khoảng 0,8 GB vì chứa replay buffer.
 - Output của notebook chỉ giữ `results.tar` cùng vài file nhỏ (log, bản ghi của self-check), không
@@ -66,6 +68,16 @@ mức nhanh như một phiên 1 GPU.
 - Trainer chỉ train tiếp khi code, phiên bản thư viện, cấu hình và thiết bị giống lúc bắt đầu. Nếu khác, nó dừng
   và nói lý do; không xoá gì.
 - TIMING không chạy ở đây: hai run đó đo tốc độ một run trên một CPU, chạy bằng `src.train` của m2_rl_project.
+
+## Nếu ô 4 báo exit code khác 0
+
+- Ô 4 vẫn gói `results.tar` nên không mất tiến độ, và notebook vẫn chạy hết, nên với Save & Run All version đó
+  trông như chạy xong. Sau mỗi phiên, xem dòng `exit code` của ô 4 và đuôi `train_ddqn.log`, `train_ppo.log` mà
+  ô 5 in ra.
+- Lý do thường gặp: dataset code hoặc phiên bản thư viện khác lúc các nhóm bắt đầu, ví dụ đã tải lên một version
+  mới của dataset `highway-gpu-code` giữa chừng. Giữ nguyên dataset code từ phiên đầu tới khi xong.
+- Đừng làm theo gợi ý xoá file `hgpu_groups/...` trong log: sau ô 4, các file đó chỉ còn trong `results.tar`, và
+  xoá chúng là train lại cả nhóm từ đầu. Gửi tôi đuôi log mà ô 5 in ra.
 
 ## Nếu tự kiểm báo FAIL
 
@@ -83,7 +95,7 @@ mức nhanh như một phiên 1 GPU.
 1. Ở trang notebook, tab **Output** của version cuối → tải `results.tar`, rồi giải nén: `tar -xf results.tar`
    (Git Bash) cho thư mục `results/`.
 2. Chép `results/full/runs/<run_id>/` vào `m2_rl_project/results/full/runs/`. Không chép `hgpu_groups/`
-   (chỉ có khi còn nhóm chưa xong).
+   (checkpoint của các nhóm; khi mọi nhóm đã xong, thư mục này rỗng).
 3. Ở m2_rl_project, `scripts.run_matrix --scale full --exp ... --dry-run` phải báo các run đó là `done`
    (config.json khớp cấu hình). Rồi đánh giá và vẽ hình như kế hoạch (`scripts.evaluate_matrix`, `make_figures`).
    `config.json` của mỗi run có mục `trainer` ghi `hgpu`, thiết bị, chế độ và nhóm; `git_commit` là commit của
