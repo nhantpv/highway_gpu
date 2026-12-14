@@ -132,7 +132,8 @@ UNSUPPORTED = [("base", "policy_frequency", 2), ("low", "duration", 10), ("high"
                ("kinematics", "features_range", {"x": [-100, 100]}), ("kinematics", "order", "shuffled"),
                ("occupancy", "grid_step", [2, 2]), ("occupancy", "as_image", True),
                ("kinematics", "vehicles_count", 0), ("kinematics", "vehicles_count", 5.0),
-               ("base", "controlled_vehicles", 2), ("base", "action", {"type": "DiscreteMetaAction", "lateral": False}),
+               ("base", "controlled_vehicles", 2), ("base", "controlled_vehicles", -1),
+               ("base", "action", {"type": "DiscreteMetaAction", "lateral": False}),
                ("base", "action", {"type": "DiscreteMetaAction", "target_speeds": [20, 25, 30]})]
 
 
@@ -224,12 +225,24 @@ def test_an_observation_of_the_ego_only_matches():
 EVERY_LEVEL = ("low", "medium", "high")
 
 
-@pytest.mark.parametrize("key, low, others, error", [("lanes_count", 4.0, 4, TypeError),
+@pytest.mark.parametrize("key, low, others, error", [("lanes_count", 4.0, 4.0, TypeError),
                                                      ("vehicles_density", 0, 1.0, ZeroDivisionError)])
 def test_a_level_highway_v0_cannot_run_is_refused_before_any_reset(key, low, others, error):
     """In a mixed slot the original fails at the first reset that draws the level, possibly late in training."""
     cfg = changed_cfg(densities={(lv, key): low if lv == "low" else others for lv in EVERY_LEVEL})
     with pytest.raises(error):
+        BatchEnv(cfg, [EnvSpec("mixed", "default", False)])
+
+
+@pytest.mark.parametrize("base, densities, key", [
+    ({"initial_lane_id": 7}, {("low", "initial_lane_id"): 0, ("medium", "initial_lane_id"): 0}, "initial_lane_id"),
+    ({"vehicles_density": 0}, {("high", "vehicles_density"): None}, "vehicles_density"),
+    ({"lanes_count": 0}, {("medium", "lanes_count"): 4}, "lanes_count")])
+def test_a_value_a_mixed_slot_never_uses_is_refused_rather_than_failed_on(base, densities, key):
+    """A mixed DrivingEnv starts from the medium level and carries a setting over into the levels that do not write
+    it, so it never meets the base value here; highway-v0 runs these, and the batch refuses them."""
+    cfg = changed_cfg(base=base, densities=densities)
+    with pytest.raises(ValueError, match=f"src.train.*{key}"):
         BatchEnv(cfg, [EnvSpec("mixed", "default", False)])
 
 

@@ -284,3 +284,13 @@ def test_a_run_deleted_after_a_marked_finish_is_not_reported_finished(tmp_path, 
 def test_the_timing_runs_skipped_are_those_of_the_algorithm_asked(tmp_path, capsys):
     assert htrain.main(["--scale", "full", "--exp", "TIMING", "--algo", "ppo", "--results", str(tmp_path)]) == 0
     assert "skipping 1 TIMING runs" in capsys.readouterr().out
+
+
+def test_a_group_the_batch_refuses_writes_nothing(tmp_path):
+    """Otherwise its group file, found unfinished, would be tried first by every later command."""
+    cfg = tiny_cfg()
+    cfg = dataclasses.replace(cfg, env_base={**cfg.env_base, "policy_frequency": 2})
+    with pytest.raises(ValueError, match="src.train.*policy_frequency"):
+        GroupTrainer(RUNS[:1], "tiny", cfg, tmp_path).run()
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+    assert not run_dir(tmp_path, "tiny", RUNS[0].run_id).exists()

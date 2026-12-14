@@ -12,7 +12,7 @@ never touched.
 
 | Part | Identical to the original? | Verified by |
 |---|---|---|
-| Environment (`highway-v0` + `DrivingEnv`): resets, vehicle dynamics (IDM, MOBIL, bicycle model, collisions), observations (Kinematics, OccupancyGrid), rewards (default, A, B, C, C_wc*, *_scale), shield S0, penalty, step records, mixed density | **Bit for bit**, in `exact` mode, against highway-v0 on the same machine | `tests/test_scene.py`, `test_sim.py` (72 full episodes, every vehicle, every step), `test_env.py`, `test_mathops.py`; `python -m hgpu.selfcheck` |
+| Environment (`highway-v0` + `DrivingEnv`): resets, vehicle dynamics (IDM, MOBIL, bicycle model, collisions), observations (Kinematics, OccupancyGrid), rewards (default, A, B, C, C_wc*, *_scale), shield S0, penalty, step records, mixed density | **Bit for bit**, in `exact` mode, against highway-v0 on the same machine | `tests/test_scene.py`, `test_sim.py` (72 full episodes, every vehicle, every step), `test_env.py`, `test_mathops.py`; `python -m hgpu.selfcheck --live` |
 | Agents (DDQN, PPO) | Same algorithms, hyperparameters, initial weights and random streams. Updates equal **up to float rounding** (batched matrix products add in another order; a GPU rounds differently again) | `tests/test_agents.py` (batch = single runs within 1e-4) |
 | Training run (folders, curves, episodes) | Without learning: **bit for bit** equal to `src/train.py`. With learning: not bit-identical, because the agents round differently, so the trajectories part ways after the first updates; statistically the same procedure | `tests/test_train.py` |
 | Stop and resume | Continues **exactly** as an uninterrupted run (same machine, code and libraries) | `tests/test_train.py` |
