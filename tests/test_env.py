@@ -10,6 +10,7 @@ import torch
 from hgpu.env import BatchEnv, PARTNERS, REASONS
 from src.config import load_config
 from src.envs.make_env import EnvSpec, make_env
+from src.envs.rewards import RewardSpec
 
 ACTION_P = [0.15, 0.4, 0.15, 0.15, 0.15]
 FLOAT_FIELDS = ("x", "dx", "speed", "v_long", "target_speed", "front_gap", "front_ttc", "env_reward")
@@ -216,3 +217,43 @@ def test_settings_highway_v0_cannot_run_fail_as_in_highway_v0(key, value):
 def test_an_observation_of_the_ego_only_matches():
     cfg = changed_cfg(observations={("kinematics", "vehicles_count"): 1})
     run_against_driving_env([EnvSpec("low", "default", False), EnvSpec("mixed", "C", True)], [6, 14], 20, 3, cfg=cfg)
+
+
+EVERY_LEVEL = ("low", "medium", "high")
+
+
+@pytest.mark.parametrize("key, low, others, error", [("lanes_count", 4.0, 4, TypeError),
+                                                     ("vehicles_density", 0, 1.0, ZeroDivisionError),
+                                                     ("controlled_vehicles", 2, 1, ValueError)])
+def test_a_level_highway_v0_cannot_run_is_refused_before_any_reset(key, low, others, error):
+    """In a mixed slot the original fails at the first reset that draws the level, possibly late in training."""
+    cfg = changed_cfg(densities={(lv, key): low if lv == "low" else others for lv in EVERY_LEVEL})
+    with pytest.raises(error):
+        BatchEnv(cfg, [EnvSpec("mixed", "default", False)])
+
+
+def with_reward(weights, normalize):
+    cfg = load_config()
+    return dataclasses.replace(cfg, rewards={**cfg.rewards, "R": RewardSpec("R", "weighted", weights, normalize)})
+
+
+@pytest.mark.parametrize("weights", [{}, {"speed": 0.0}])
+@pytest.mark.parametrize("normalize", ["scale", "affine01"])
+def test_a_reward_that_divides_by_zero_fails_as_in_the_original(weights, normalize):
+    cfg, spec = with_reward(weights, normalize), EnvSpec("medium", "R", False)
+    env = make_env(spec, cfg)
+    env.reset(seed=1)
+    with pytest.raises(ZeroDivisionError):
+        env.step(1)
+    with pytest.raises(ZeroDivisionError):
+        BatchEnv(cfg, [spec])
+
+
+def test_a_reward_without_weights_matches():
+    run_against_driving_env([EnvSpec("medium", "R", False), EnvSpec("low", "R", True)], [3, 4], 20, 1,
+                            cfg=with_reward({}, "none"))
+
+
+def test_a_negative_vehicle_count_matches():
+    cfg = changed_cfg(densities={(lv, "vehicles_count"): -1 for lv in EVERY_LEVEL})
+    run_against_driving_env([EnvSpec("medium", "default", False, "occupancy")], [3], 10, 1, cfg=cfg)

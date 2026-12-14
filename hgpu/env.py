@@ -102,9 +102,16 @@ class BatchEnv:
         if problems:
             raise ValueError("settings this batch does not reproduce (train these runs with src.train): "
                              + "; ".join(problems))
+        for lv in sorted(levels):
+            SceneSpawner.check_level(cfg, lv)
+        for name in sorted({sp.reward for sp in specs}):
+            spec = cfg.rewards[name]
+            if spec.kind == "weighted" and spec.normalize in ("affine01", "scale") and not any(spec.weights.values()):
+                raise ZeroDivisionError(f"reward {name!r} has no non-zero weight, so its normalisation divides by "
+                                        f"zero (src.envs.rewards does too, at the first step)")
         self.obs_count = int(cfg.observations[self.obs_kind].get("vehicles_count", 5)) if self.kinematics else 0
-        n_max = max(max(int(level_config(cfg, lv)["vehicles_count"]) + 1 for lv in levels),
-                    self.obs_count)   # Kinematics pads with absent vehicles up to its vehicles_count
+        n_max = max(max(max(int(level_config(cfg, lv)["vehicles_count"]), 0) + 1 for lv in levels),
+                    self.obs_count)   # the ego and the others; Kinematics pads with absent vehicles to its count
         base = level_config(cfg, min(levels))
         self.lanes = int(base["lanes_count"])
         self.sim = Simulator(n_max, self.lanes, self.device, exact, base["simulation_frequency"], base["policy_frequency"])
@@ -291,7 +298,8 @@ class BatchEnv:
                     "lane_change": rec["lane_changed"].to(F64),
                     "speed_change": rec["speed_changed"].to(F64),
                 }
-                raw = py_sum([w * terms.get(term, torch.zeros_like(out)) for term, w in spec.weights.items()])
+                raw = py_sum([w * terms.get(term, torch.zeros_like(out)) for term, w in spec.weights.items()]) \
+                    if spec.weights else torch.zeros_like(out)   # sum([]) is 0
                 lo = sum(w for w in spec.weights.values() if w < 0)
                 hi = sum(w for w in spec.weights.values() if w > 0)
                 if spec.normalize == "affine01":

@@ -245,3 +245,37 @@ def test_a_run_folder_deleted_after_a_marked_finish_is_trained_again(tmp_path, m
     assert htrain.plan_groups(SEEDS, "tiny", cfg, tmp_path, max_runs=64) == [[SEEDS[1]]]
     assert is_done(first)
     assert not list((tmp_path / "tiny" / htrain.GROUPS).iterdir())
+
+
+def test_a_fractional_duration_trains_as_the_original(tmp_path):
+    cfg = tiny_cfg()
+    cfg = dataclasses.replace(cfg, env_base={**cfg.env_base, "duration": 12.5})
+    run = RUNS[0]
+    train_all([run], cfg, tmp_path / "hgpu")
+    train_run(run, "tiny", cfg, tmp_path / "orig")
+    assert_same_outputs(outputs(tmp_path / "hgpu", run), outputs(tmp_path / "orig", run))
+
+
+def test_an_emptied_run_folder_of_an_unfinished_group_is_named(tmp_path):
+    cfg = tiny_cfg()
+    assert not GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run(until_step=5)
+    second = run_dir(tmp_path, "tiny", SEEDS[1].run_id)
+    shutil.rmtree(second)
+    second.mkdir()
+    with pytest.raises(ValueError, match=SEEDS[1].run_id):
+        GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run()
+
+
+def test_a_run_deleted_after_a_marked_finish_is_not_reported_finished(tmp_path, monkeypatch):
+    cfg = tiny_cfg(learning_starts=10)
+    first, second = (run_dir(tmp_path, "tiny", r.run_id) for r in SEEDS)
+    with monkeypatch.context() as m:
+        write_text = pathlib.Path.write_text
+        m.setattr(pathlib.Path, "write_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+                  if self == first / "DONE" else write_text(self, *a, **k))
+        with pytest.raises(OSError):
+            GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run()
+    shutil.rmtree(second)
+    with pytest.raises(ValueError, match=SEEDS[1].run_id):
+        GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run()
+    assert is_done(first)

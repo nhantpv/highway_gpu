@@ -19,24 +19,27 @@
      checkpoint sẽ không được dùng tiếp (trainer báo lỗi chứ không train sai).
    - **Add Input**: dataset `highway-gpu-code`. Từ phiên thứ hai: thêm cả **output của phiên trước** của chính
      notebook này (Add Input → Your Work → notebook → version mới nhất).
+   - Ở ô đầu: **phiên đầu tiên** đặt `FIRST_SESSION = True`; **từ phiên thứ hai** đặt lại `False`. Đặt sai thì
+     ô đầu dừng notebook ngay và nói lý do, nên không bao giờ có chuyện âm thầm train lại từ đầu.
 3. Chạy lần lượt các ô:
 
    | Ô | Làm gì | Kết quả mong đợi |
    |---|---|---|
    | 1. Cài thư viện | `pip install` highway-env 1.12.2, gymnasium 1.4.0, numpy 2.5.5 (torch giữ bản CUDA của Kaggle) | In ra 2 GPU T4 và đúng phiên bản |
    | 2. Tự kiểm | `selfcheck --live`: ghi highway-v0 trên chính máy Kaggle rồi chạy lại trên GPU. Không `--live`: chạy lại bản ghi của laptop | `--live` FAIL thì ô này dừng notebook (kể cả khi Save & Run All), không train. Xem mục "Nếu tự kiểm báo FAIL" |
-   | 3. Đo tốc độ | Bao nhiêu bước mỗi giây với 8, 32, 73 run | Chỉ chạy ở phiên đầu (khi chưa có `results` của phiên trước) |
-   | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng sau `HOURS` giờ (mặc định 11) | `exit code 0` cho cả hai |
-   | 5. Tình trạng | Đuôi log và số run đã xong | |
+   | 3. Đo tốc độ | Bao nhiêu bước mỗi giây với 8, 32, 73 run | Chỉ chạy ở phiên đầu (`FIRST_SESSION = True`) |
+   | 4. Train | DDQN trên GPU 0, PPO trên GPU 1, song song; dừng sau `HOURS` giờ (mặc định 11); rồi gói `results` vào `results.tar` | `exit code 0` cho cả hai |
+   | 5. Tình trạng | Đuôi log và số run đã xong trong `results.tar` | |
 
 4. Để train chạy không cần mở trình duyệt: **Save Version → Save & Run All (Commit)**. Kaggle chạy toàn bộ
    notebook trong nền tối đa 12 giờ và lưu `/kaggle/working` làm output của version đó.
 5. Phiên sau: thêm output của version vừa xong làm input (bước 2) rồi lại **Save & Run All**. Ô đầu tự chép
-   `results` của phiên trước, trước mọi ô có thể lỗi, nên output của một phiên lỗi giữa chừng vẫn mang đủ
-   `results` và dùng làm input cho phiên sau được. Ô 4 train tiếp từ checkpoint. Lặp lại tới khi ô 5 báo đủ
-   149 run xong.
+   `results.tar` của phiên trước vào output, trước mọi ô có thể lỗi, nên output của một phiên lỗi giữa chừng vẫn
+   mang `results.tar` và dùng làm input cho phiên sau được. Ô 4 giải nén nó, train tiếp từ checkpoint rồi gói lại.
+   Lặp lại tới khi ô 5 báo đủ 149 run xong.
    Mỗi phiên chỉ để **một** output làm input (của version gần nhất): gỡ input của version cũ hơn, nếu không ô đầu
-   báo lỗi "nhiều thư mục results".
+   báo lỗi "nhiều results.tar" trước khi chép gì; khi đó gỡ input thừa rồi chạy lại, và đừng dùng output của lần
+   lỗi đó làm input.
 
 Hạn mức GPU của Kaggle tính theo giờ mỗi tuần (xem ở trang Settings của tài khoản); một phiên 2×T4 dùng hết hạn
 mức nhanh như một phiên 1 GPU.
@@ -48,6 +51,10 @@ mức nhanh như một phiên 1 GPU.
   (E1_P0 trước), đổi `EXPS = ["E1_P0"]` ở ô 4 cho phiên đầu.
 - Checkpoint của mỗi nhóm nằm ở `results/full/hgpu_groups/`, được lưu ở mỗi mốc đường học, mỗi 30 phút và khi
   hết giờ. Nhóm DDQN 73 run có checkpoint khoảng 0,8 GB vì chứa replay buffer.
+- Output của notebook chỉ giữ `results.tar` (và log), không giữ thư mục `results`: Kaggle giới hạn số file của một
+  output (khoảng 500 theo một số nguồn, Kaggle không ghi rõ), còn ma trận full ghi hơn 1 000 file. Vì vậy chỉ phần
+  đã train tới lúc ô 4 gói lại mới được giữ; một phiên bị Kaggle dừng trước đó không giữ tiến độ của nó, nhưng
+  `results.tar` của phiên trước vẫn còn.
 - Trainer chỉ train tiếp khi code, phiên bản thư viện, cấu hình và thiết bị giống lúc bắt đầu. Nếu khác, nó dừng
   và nói lý do; không xoá gì.
 - TIMING không chạy ở đây: hai run đó đo tốc độ một run trên một CPU, chạy bằng `src.train` của m2_rl_project.
@@ -55,7 +62,7 @@ mức nhanh như một phiên 1 GPU.
 ## Nếu tự kiểm báo FAIL
 
 - `--live` FAIL: môi trường GPU không còn giống highway-v0 trên máy đó. Ô 2 dừng notebook nên không có gì được
-  train (`results` của phiên trước vẫn có trong output); gửi tôi toàn bộ dòng in ra.
+  train (`results.tar` của phiên trước vẫn có trong output); gửi tôi toàn bộ dòng in ra.
 - Chỉ bản không `--live` FAIL (còn `--live` PASS): highway-v0 trên Kaggle tự nó cho số khác laptop ở chữ số cuối
   (numpy/BLAS của Linux khác Windows). Train vẫn đúng highway-v0, nhưng các run không lặp lại từng bit kết quả
   của laptop. Báo tôi để ghi vào design_log.
@@ -64,7 +71,8 @@ mức nhanh như một phiên 1 GPU.
 
 ## Khi xong: đưa kết quả về m2_rl_project
 
-1. Ở trang notebook, tab **Output** của version cuối → tải `results/`.
+1. Ở trang notebook, tab **Output** của version cuối → tải `results.tar`, rồi giải nén: `tar -xf results.tar`
+   (Git Bash) cho thư mục `results/`.
 2. Chép `results/full/runs/<run_id>/` vào `m2_rl_project/results/full/runs/`. Không chép `hgpu_groups/`
    (chỉ có khi còn nhóm chưa xong).
 3. Ở m2_rl_project, `scripts.run_matrix --scale full --exp ... --dry-run` phải báo các run đó là `done`

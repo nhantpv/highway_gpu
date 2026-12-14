@@ -46,4 +46,5 @@ schedule): part B is 149 runs in 3 groups (73 DDQN, 73 PPO, 3 DDQN with Occupanc
 (results/<scale>/hgpu_groups/) at every curve point, every 30 minutes and when `--hours` runs out; the same command
 continues it. A checkpoint is only resumed with the same code, libraries, configuration and device.
 
-See KAGGLE.md (Vietnamese) for running it on Kaggle.
+See KAGGLE.md (Vietnamese) for running it on Kaggle. Between Kaggle sessions the notebook keeps the results as one
+tar file (`python -m hgpu.kaggle pack|unpack|done`), because a Kaggle output holds a limited number of files.
