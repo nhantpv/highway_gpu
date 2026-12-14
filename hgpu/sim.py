@@ -13,8 +13,8 @@ With `exact=False` these seven functions run on the device with torch, which is 
 numpy in the last bit, so trajectories may drift apart from highway-v0 over an episode.
 
 The rules mirrored, by highway-env source:
-* `AbstractEnv._simulate`: 15 frames per step; the ego's high-level action at the first frame; then
-  `Road.act` and `Road.step(1 / 15)`.
+* `AbstractEnv._simulate`: `simulation_frequency // policy_frequency` frames per step (15 by default); the ego's
+  high-level action at the first frame; then `Road.act` and `Road.step(1 / simulation_frequency)`.
 * `MDPVehicle.act`, `ControlledVehicle.act/steering_control/speed_control` for the ego.
 * `IDMVehicle.act/change_lane_policy/mobil/acceleration/desired_gap/step` for the others. `Road.act` runs the
   vehicles one after the other, and the abort rule of `change_lane_policy` reads the target lanes of the vehicles

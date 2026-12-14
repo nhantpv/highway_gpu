@@ -31,8 +31,10 @@
 
 4. Để train chạy không cần mở trình duyệt: **Save Version → Save & Run All (Commit)**. Kaggle chạy toàn bộ
    notebook trong nền tối đa 12 giờ và lưu `/kaggle/working` làm output của version đó.
-5. Phiên sau: thêm output của version vừa xong làm input (bước 2) rồi lại **Save & Run All**. Ô 4 tự chép
-   `results` của phiên trước và train tiếp từ checkpoint. Lặp lại tới khi ô 5 báo đủ 149 run xong.
+5. Phiên sau: thêm output của version vừa xong làm input (bước 2) rồi lại **Save & Run All**. Ô đầu tự chép
+   `results` của phiên trước, trước mọi ô có thể lỗi, nên output của một phiên lỗi giữa chừng vẫn mang đủ
+   `results` và dùng làm input cho phiên sau được. Ô 4 train tiếp từ checkpoint. Lặp lại tới khi ô 5 báo đủ
+   149 run xong.
    Mỗi phiên chỉ để **một** output làm input (của version gần nhất): gỡ input của version cũ hơn, nếu không ô đầu
    báo lỗi "nhiều thư mục results".
 
@@ -53,7 +55,7 @@ mức nhanh như một phiên 1 GPU.
 ## Nếu tự kiểm báo FAIL
 
 - `--live` FAIL: môi trường GPU không còn giống highway-v0 trên máy đó. Ô 2 dừng notebook nên không có gì được
-  train; gửi tôi toàn bộ dòng in ra.
+  train (`results` của phiên trước vẫn có trong output); gửi tôi toàn bộ dòng in ra.
 - Chỉ bản không `--live` FAIL (còn `--live` PASS): highway-v0 trên Kaggle tự nó cho số khác laptop ở chữ số cuối
   (numpy/BLAS của Linux khác Windows). Train vẫn đúng highway-v0, nhưng các run không lặp lại từng bit kết quả
   của laptop. Báo tôi để ghi vào design_log.

@@ -14,6 +14,7 @@ from gymnasium.utils import seeding
 from highway_env.envs.highway_env import HighwayEnv
 from highway_env.road.road import RoadNetwork
 from highway_env.vehicle.behavior import IDMVehicle
+from highway_env.utils import near_split
 from highway_env.vehicle.controller import MDPVehicle
 
 from src.config import ProjectConfig
@@ -48,8 +49,11 @@ def _scene(rows: list[tuple], speed_index: int) -> Scene:
 
 
 def level_config(cfg: ProjectConfig, level: str) -> dict:
-    """highway-v0's whole config for one density level: its defaults, then the project's settings."""
-    return {**HighwayEnv.default_config(), **cfg.env_config(level)}
+    """highway-v0's whole config for one density level: its defaults, then the project's settings. The observation
+    is left out: DrivingEnv sets it per run (`ProjectConfig.env_config`)."""
+    conf = {**HighwayEnv.default_config(), **cfg.env_base, **cfg.densities[level]}
+    del conf["observation"]
+    return conf
 
 
 class SceneSpawner:
@@ -65,7 +69,7 @@ class SceneSpawner:
         self._level_rng = np.random.default_rng(0)
         self.rng: np.random.Generator | None = None
         lanes = level_config(cfg, self.current_density)["lanes_count"]   # the same in every level (BatchEnv checks)
-        self.network = RoadNetwork.straight_road_network(int(lanes), speed_limit=30)
+        self.network = RoadNetwork.straight_road_network(lanes, speed_limit=30)   # a float fails as in highway-v0
 
     def config(self, level: str) -> dict:
         return level_config(self.cfg, level)
@@ -100,7 +104,8 @@ class SceneSpawner:
         return np.array(lane.position(x0, 0), dtype=np.float64), lane.heading_at(x0), speed
 
     def _spawn(self, conf: dict) -> Scene:
-        if conf["controlled_vehicles"] != 1:
+        per_controlled = near_split(conf["vehicles_count"], num_bins=conf["controlled_vehicles"])   # as highway-v0
+        if len(per_controlled) != 1:
             raise ValueError("only one controlled vehicle is supported")
         net, positions, rows = self.network, [], []
         position, heading, speed = self._create_random(positions, 25.0, conf["initial_lane_id"], conf["ego_spacing"])
@@ -109,7 +114,7 @@ class SceneSpawner:
         target_speed = MDPVehicle.DEFAULT_TARGET_SPEEDS[speed_index]
         positions.append(position)
         rows.append((position[0], position[1], heading, speed, lane[2], lane[2], target_speed, np.nan, np.nan))
-        for _ in range(conf["vehicles_count"]):
+        for _ in range(per_controlled[0]):
             position, heading, speed = self._create_random(positions, None, None, 1 / conf["vehicles_density"])
             lane = net.get_closest_lane_index(position, heading)
             timer = (np.sum(position) * np.pi) % IDMVehicle.LANE_CHANGE_DELAY

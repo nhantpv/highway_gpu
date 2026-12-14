@@ -106,6 +106,17 @@ def _same(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return (a == b) | (np.isnan(a) & np.isnan(b))
 
 
+def _differences(value: np.ndarray, expected: np.ndarray) -> tuple[int, float]:
+    """How many values differ, and the largest absolute difference (infinite for a shape that differs)."""
+    if value.shape != expected.shape:
+        return 1, float("inf")
+    same = _same(value, expected)
+    if same.all():
+        return 0, 0.0
+    diff = np.abs(value - expected)[~same]
+    return int((~same).sum()), float(np.nanmax(diff)) if np.isfinite(diff).any() else float("inf")
+
+
 def check(device: str = "cpu", exact: bool = True, path: Path = REFERENCE) -> dict:
     """Replay the reference in the batched environment: per batch, the number of values that differ, the first
     one, and the largest absolute difference."""
@@ -114,10 +125,9 @@ def check(device: str = "cpu", exact: bool = True, path: Path = REFERENCE) -> di
     report = {}
     for name, (specs, seeds) in BATCHES.items():
         env = BatchEnv(cfg, specs, device=device, exact=exact)
-        obs0 = env.reset(seeds).cpu().numpy()
-        bad, first, worst = int((obs0 != ref[f"{name}_obs0"]).sum()), None, 0.0
-        if bad:
-            first = "reset observation"
+        obs0 = env.reset(seeds).cpu().numpy().astype(np.float64)
+        bad, worst = _differences(obs0, ref[f"{name}_obs0"].astype(np.float64))
+        first = "reset observation" if bad else None
         actions = ref[f"{name}_actions"]
         for t in range(actions.shape[0]):
             obs, reward, te, tr, rec = env.step(torch.as_tensor(actions[t]))
@@ -143,16 +153,12 @@ def check(device: str = "cpu", exact: bool = True, path: Path = REFERENCE) -> di
                 want["reset observation"] = ref[f"{name}_resets"][t, done].astype(np.float64)
             for what, value in got.items():
                 expected = want[what]
-                if value.shape != expected.shape:
-                    bad += 1
-                    first = first or f"step {t}: {what} has shape {value.shape}, not {expected.shape}"
-                    continue
-                same = _same(value, expected)
-                if not same.all():
-                    bad += int((~same).sum())
-                    first = first or f"step {t}: {what}"
-                    diff = np.abs(value - expected)[~same]
-                    worst = max(worst, float(np.nanmax(diff)) if np.isfinite(diff).any() else float("inf"))
+                n, largest = _differences(value, expected)
+                if n:
+                    bad, worst = bad + n, max(worst, largest)
+                    shape = "" if value.shape == expected.shape else \
+                        f" has shape {value.shape}, not {expected.shape}"
+                    first = first or f"step {t}: {what}{shape}"
         report[name] = {"values_differing": bad, "first": first, "largest_difference": worst}
     return report
 

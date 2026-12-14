@@ -116,9 +116,10 @@ def read_members(path: Path) -> dict:
 
 
 def complete_finish(members: Path, dirs: Sequence[Path]) -> None:
-    """Mark a group's runs done (their files are all written) and remove the group's files."""
+    """Mark a group's runs done (their files are all written) and remove the group's files. A run folder deleted
+    since is left out: as with src.train, that run is trained again."""
     for d in dirs:
-        if not is_done(d):
+        if d.is_dir() and not is_done(d):
             (d / "DONE").write_text("", encoding="utf-8")
     ckpt = members.with_suffix(".pt")
     for path in (ckpt, ckpt.with_name(ckpt.name + ".tmp"), members):
@@ -328,6 +329,10 @@ class GroupTrainer:
             self._start_fresh()
             st = self._new_state()
         else:
+            missing = [r.run_id for r, d in zip(self.runs, self.dirs) if not d.is_dir()]
+            if missing:
+                raise ValueError(f"group {self.id} is unfinished but the folders of {missing} are missing: put them "
+                                 f"back, or delete {self.ckpt} and {self.members} to train the whole group again")
             st["resumes"] += 1
             random.setstate(st["rng"]["random"])
             np.random.set_state(st["rng"]["numpy"])

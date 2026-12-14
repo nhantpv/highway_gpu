@@ -1,5 +1,6 @@
 """The Kaggle self-check passes on the reference recorded from highway-v0, and catches a single changed value."""
 import numpy as np
+import pytest
 
 from hgpu.selfcheck import REFERENCE, check
 
@@ -37,3 +38,12 @@ def test_reset_observations_and_step_counts_are_compared(tmp_path):
     report = check("cpu", exact=True, path=tmp_path / "ref.npz")
     assert report["kin"]["values_differing"] == 1 and report["kin"]["first"] == f"step {t}: reset observation"
     assert report["occ"]["values_differing"] == 1 and report["occ"]["first"] == "step 50: step record"
+
+
+def test_the_largest_difference_counts_the_first_observation(tmp_path):
+    ref = {k: v if k.endswith("_obs0") else v[:2] for k, v in np.load(REFERENCE).items()}
+    ref["kin_obs0"][0, 1] += 0.5
+    np.savez_compressed(tmp_path / "ref.npz", **ref)
+    report = check("cpu", exact=True, path=tmp_path / "ref.npz")
+    assert report["kin"]["first"] == "reset observation"
+    assert report["kin"]["largest_difference"] == pytest.approx(0.5, abs=1e-6)

@@ -3,6 +3,7 @@ import copy
 import dataclasses
 import json
 import pathlib
+import shutil
 
 import pandas as pd
 import pytest
@@ -220,3 +221,27 @@ def test_run_config_records_the_commit_the_process_loaded(tmp_path, monkeypatch)
     assert not GroupTrainer(SEEDS[:1], "tiny", tiny_cfg(), tmp_path).run(until_step=5)
     config = json.loads((run_dir(tmp_path, "tiny", SEEDS[0].run_id) / "config.json").read_text(encoding="utf-8"))
     assert (config["git_commit"], config["git_dirty"]) == (loaded["commit"], loaded["dirty"])
+
+
+def test_a_missing_run_folder_of_an_unfinished_group_is_named(tmp_path):
+    cfg = tiny_cfg()
+    assert not GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run(until_step=5)
+    shutil.rmtree(run_dir(tmp_path, "tiny", SEEDS[1].run_id))
+    with pytest.raises(ValueError, match=SEEDS[1].run_id):
+        GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run()
+
+
+def test_a_run_folder_deleted_after_a_marked_finish_is_trained_again(tmp_path, monkeypatch):
+    """Like src.train, where a deleted run folder means the run is trained again."""
+    cfg = tiny_cfg(learning_starts=10)
+    first, second = (run_dir(tmp_path, "tiny", r.run_id) for r in SEEDS)
+    with monkeypatch.context() as m:
+        write_text = pathlib.Path.write_text
+        m.setattr(pathlib.Path, "write_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+                  if self == first / "DONE" else write_text(self, *a, **k))
+        with pytest.raises(OSError):
+            GroupTrainer(SEEDS, "tiny", cfg, tmp_path).run()
+    shutil.rmtree(second)
+    assert htrain.plan_groups(SEEDS, "tiny", cfg, tmp_path, max_runs=64) == [[SEEDS[1]]]
+    assert is_done(first)
+    assert not list((tmp_path / "tiny" / htrain.GROUPS).iterdir())
