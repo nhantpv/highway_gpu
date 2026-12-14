@@ -60,8 +60,8 @@ def test_ddqn_runs_start_from_the_original_weights():
 
 
 def test_ddqn_batch_learns_like_single_runs():
-    variant = {**DDQN, "lr": 1e-3, "gamma": 0.8, "eps_decay_steps": 60}
-    runs = [(DDQN, 0), (variant, 1), (DDQN, 2)]
+    variant = {**DDQN, "lr": 1e-3, "gamma": 0.8, "eps_decay_steps": 60, "max_grad_norm": 0.05}
+    runs = [(DDQN, 0), (variant, 1), ({**DDQN, "max_grad_norm": 0.01}, 2)]   # gradients clipped, each run its own way
     singles, batch = run_both(lambda p, s: DDQNAgent(OBS, ACTIONS, p, STEPS, s),
                               lambda ps, ss: BatchDDQN(OBS, ACTIONS, ps, ss, STEPS), runs, STEPS)
     for k, agent in enumerate(singles):

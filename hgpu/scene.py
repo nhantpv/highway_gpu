@@ -75,13 +75,13 @@ class SceneSpawner:
         return level_config(self.cfg, level)
 
     @classmethod
-    def check_level(cls, cfg: ProjectConfig, level: str) -> None:
+    def check_level(cls, cfg: ProjectConfig, level: str) -> Scene:
         """Draw one scene of the level with a scratch generator. A setting highway-v0 fails on (a lane count that is
         not a whole number, a density of 0...) then fails here, when the batch is built, rather than at the first
-        reset that draws the level, which in a mixed slot may come late in training."""
+        reset that draws the level, which in a mixed slot may come late in training. Returns the scene."""
         probe = cls(cfg, level)
         probe.rng = np.random.default_rng(0)
-        probe._spawn(probe.config(level))
+        return probe._spawn(probe.config(level))
 
     def reset(self, seed: int | None = None) -> Scene:
         if self.density == "mixed":

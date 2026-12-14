@@ -99,7 +99,7 @@ def _normaliser(spec) -> float | None:
 def _action_value(action: dict) -> dict:
     """The action settings highway-env uses: a DiscreteMetaAction's parameters with their defaults filled in, so
     that one written out with those defaults compares equal to highway-v0's."""
-    if action.get("type") != "DiscreteMetaAction":
+    if not isinstance(action, dict) or action.get("type") != "DiscreteMetaAction":
         return action
     params = inspect.signature(DiscreteMetaAction.__init__).parameters
     filled = {k: p.default for k, p in params.items() if p.default is not inspect.Parameter.empty}
@@ -121,6 +121,13 @@ def _observation_value(cls, key: str, value, lanes):
                     "vx": speed, "vy": speed}
         return {"vx": speed, "vy": speed}
     return value
+
+
+def _on_the_road(scene) -> bool:
+    """The scene's vehicles have finite positions, headings and speeds, along the road. A density or spacing that
+    puts them elsewhere makes highway-v0 fail (NaN positions) or leaves what the batch was verified on."""
+    values = np.concatenate([scene.x, scene.y, scene.heading, scene.speed])
+    return bool(np.isfinite(values).all() and (scene.x >= 0).all() and (scene.x <= LANE_LENGTH).all())
 
 
 def _float(x):
@@ -153,21 +160,28 @@ class BatchEnv:
         self.kinematics = obs_type == "Kinematics"
         self.device = torch.device(device)
         levels = {lv for sp in specs for lv in (MIXED_LEVELS if sp.density == "mixed" else (sp.density,))}
-        problems = unsupported_settings(cfg, levels, self.obs_kind, any(sp.density == "mixed" for sp in specs))
+        mixed = any(sp.density == "mixed" for sp in specs)
+        problems = unsupported_settings(cfg, levels, self.obs_kind, mixed)
         if problems:
             raise ValueError("settings this batch does not reproduce (train these runs with src.train): "
                              + "; ".join(problems))
-        for lv in sorted(levels):   # after the refusals: only then is each level's config the one DrivingEnv uses
-            SceneSpawner.check_level(cfg, lv)
+        base = level_config(cfg, min(levels))
+        # After the refusals each level's config is the one DrivingEnv uses. Draw the levels in the order highway-v0
+        # fails: a mixed DrivingEnv is built on the medium level, whose reset also computes the speed reward term.
+        for k, lv in enumerate(sorted(levels, key=lambda lv: (not (mixed and lv == "medium"), lv))):
+            scene = SceneSpawner.check_level(cfg, lv)
+            if k == 0:
+                highway_utils.lmap(np.float64(0.0), base["reward_speed_range"], [0, 1])
+            if not _on_the_road(scene):
+                raise ValueError(f"settings this batch does not reproduce (train these runs with src.train): the "
+                                 f"density level {lv} places vehicles off the road or at non-finite positions "
+                                 f"(vehicles_density, ego_spacing)")
         # src.envs.rewards divides by zero at the first step with these rewards (no weight below or above 0)
         self.divides_by_zero = [name for name in sorted({sp.reward for sp in specs})
                                 if cfg.rewards[name].kind == "weighted" and _normaliser(cfg.rewards[name]) == 0]
         self.obs_count = int(cfg.observations[self.obs_kind].get("vehicles_count", 5)) if self.kinematics else 0
         n_max = max(max(max(int(level_config(cfg, lv)["vehicles_count"]), 0) + 1 for lv in levels),
                     self.obs_count)   # the ego and the others; Kinematics pads with absent vehicles to its count
-        base = level_config(cfg, min(levels))
-        # highway-v0's reset computes its reward terms for the info: a speed range it cannot use fails there
-        highway_utils.lmap(np.float64(0.0), base["reward_speed_range"], [0, 1])
         self.lanes = int(base["lanes_count"])
         self.sim = Simulator(n_max, self.lanes, self.device, exact, base["simulation_frequency"], base["policy_frequency"])
         self.m = self.sim.m
