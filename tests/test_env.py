@@ -265,8 +265,10 @@ def test_a_reward_that_divides_by_zero_fails_as_in_the_original(weights, normali
     env.reset(seed=1)
     with pytest.raises(ZeroDivisionError):
         env.step(1)
+    batch = BatchEnv(cfg, [spec])   # the original fails at the first step only: a run without steps finishes
+    batch.reset([1])
     with pytest.raises(ZeroDivisionError):
-        BatchEnv(cfg, [spec])
+        batch.step(torch.tensor([1]))
 
 
 def test_a_reward_without_weights_matches():
@@ -299,3 +301,9 @@ def test_an_observation_set_in_every_density_level_is_refused_for_what_it_does()
     (problem,) = [p for p in unsupported_settings(cfg, set(EVERY_LEVEL), "kinematics", mixed=True)
                   if p.startswith("observation")]
     assert "instead of the run's observation" in problem and "only" not in problem
+
+
+@pytest.mark.parametrize("duration", [3.0000001, 10 ** 20])
+def test_a_duration_float32_cannot_hold_matches(duration):
+    """highway-env compares the time with the duration in Python: in double precision, or exactly for an int."""
+    run_against_driving_env([EnvSpec("low", "default", False)], [3], 6, 0, cfg=changed_cfg(base={"duration": duration}))

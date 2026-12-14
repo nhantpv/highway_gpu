@@ -30,6 +30,7 @@ def fake_kaggle(tmp_path, code=True, previous=True):
         Path(root, "input", "previous").mkdir(parents=True)
         Path(root, "input", "previous", "results.tar").write_bytes(PREVIOUS)
     Path(root, "working").mkdir(parents=True)
+    Path(root, "tmp").mkdir()
     return root
 
 
@@ -37,7 +38,7 @@ def run_first_cell(root, first_session=False):
     """The cell as written, on a fake /kaggle tree; glob's paths in Kaggle's (POSIX) form."""
     source, n = re.subn(r"^FIRST_SESSION = False", f"FIRST_SESSION = {first_session}", code_cells()[0], flags=re.M)
     assert n == 1
-    source = source.replace("/kaggle", root).replace("glob.glob(", "posix_glob(")
+    source = source.replace("/kaggle", root).replace("/tmp/", f"{root}/tmp/").replace("glob.glob(", "posix_glob(")
     namespace = {"posix_glob": lambda p, **k: [x.replace(os.sep, "/") for x in glob.glob(p, **k)]}
     exec(source, namespace)
     return namespace
@@ -182,10 +183,12 @@ def test_a_removal_cut_short_leaves_no_partial_results(tmp_path):
     assert [p.name for p in Path(root, "working").iterdir() if p.name.startswith("results")] == ["results.tar"]
 
 
-def test_a_start_time_left_by_an_earlier_session_is_ignored(tmp_path):
-    """Kaggle's "Persistence: Files" carries /kaggle/working over to the next interactive session."""
+@pytest.mark.parametrize("hours_ago", [5, 30])
+def test_a_start_time_left_by_an_earlier_session_is_ignored(tmp_path, hours_ago):
+    """Kaggle's "Persistence: Files" carries /kaggle/working over to the next interactive session, which may have
+    ended early."""
     root = fake_kaggle(tmp_path)
-    Path(root, "working", "session_start").write_text(repr(time.time() - 30 * 3600))
+    Path(root, "working", "session_start").write_text(repr(time.time() - hours_ago * 3600))
     assert time.time() - run_first_cell(root)["SESSION_START"] < 60
 
 

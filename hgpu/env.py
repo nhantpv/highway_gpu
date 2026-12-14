@@ -88,6 +88,12 @@ def unsupported_settings(cfg: ProjectConfig, levels: set[str], obs_kind: str, mi
     return out
 
 
+def _normaliser(spec) -> float | None:
+    """What src.envs.rewards divides a weighted reward by (None: no normalisation)."""
+    lo, hi = reward_range(spec.weights)
+    return {"affine01": hi - lo, "scale": max(abs(lo), hi)}.get(spec.normalize)
+
+
 def _action_value(action: dict) -> dict:
     """The action settings highway-env uses: a DiscreteMetaAction's parameters with their defaults filled in, so
     that one written out with those defaults compares equal to highway-v0's."""
@@ -144,14 +150,9 @@ class BatchEnv:
                              + "; ".join(problems))
         for lv in sorted(levels):
             SceneSpawner.check_level(cfg, lv)
-        for name in sorted({sp.reward for sp in specs}):
-            spec = cfg.rewards[name]
-            if spec.kind != "weighted":
-                continue
-            lo, hi = reward_range(spec.weights)
-            if {"affine01": hi - lo, "scale": max(abs(lo), hi)}.get(spec.normalize) == 0:
-                raise ZeroDivisionError(f"reward {name!r}: its normalisation divides by zero (no weight is below or "
-                                        f"above 0), as src.envs.rewards does at the first step")
+        # src.envs.rewards divides by zero at the first step with these rewards (no weight below or above 0)
+        self.divides_by_zero = [name for name in sorted({sp.reward for sp in specs})
+                                if cfg.rewards[name].kind == "weighted" and _normaliser(cfg.rewards[name]) == 0]
         self.obs_count = int(cfg.observations[self.obs_kind].get("vehicles_count", 5)) if self.kinematics else 0
         n_max = max(max(max(int(level_config(cfg, lv)["vehicles_count"]), 0) + 1 for lv in levels),
                     self.obs_count)   # the ego and the others; Kinematics pads with absent vehicles to its count
@@ -257,6 +258,9 @@ class BatchEnv:
 
     # ------------------------------------------------------------------------------------------------ step
     def step(self, action: torch.Tensor):
+        if self.divides_by_zero:
+            raise ZeroDivisionError(f"rewards {self.divides_by_zero}: the normalisation divides by zero, as "
+                                    f"src.envs.rewards does at the first step")
         s = self.state
         action = action.to(self.device, torch.int64)
         executed, reason = action, torch.zeros_like(action)
@@ -274,7 +278,8 @@ class BatchEnv:
         cos_h = self.m.cos(s.heading)
         env_reward = self._env_reward(s, cos_h)
         terminated = s.crashed[:, 0].clone()
-        truncated = self.t >= self.duration
+        # highway-env's `time >= duration`, in Python: time is the step count as a float (policy_frequency 1)
+        truncated = torch.tensor([float(t) >= self.duration for t in self.t.tolist()], device=self.device)
         front_gap, front_ttc = self._front_neighbour(s, cos_h)
         record = {
             "t": self.t.clone(), "x": s.x[:, 0].clone(), "dx": s.x[:, 0] - x_before, "speed": s.speed[:, 0].clone(),
