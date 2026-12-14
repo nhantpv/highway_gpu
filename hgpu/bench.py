@@ -21,7 +21,8 @@ SPECS = [EnvSpec("medium", "C", False), EnvSpec("medium", "default", True), EnvS
 
 
 def measure(algo: str, runs: int, device: str, exact: bool, steps: int, warmup: int) -> dict:
-    """Seconds per lockstep step, split into the environment and the agent, once the agent learns."""
+    """Milliseconds per lockstep step, split into the environment and the agent, and steps per second, once
+    the agent learns."""
     cfg = load_config()
     params = dict(cfg.algo_params(algo, "default"))
     if algo == "ddqn":

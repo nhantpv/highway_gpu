@@ -373,6 +373,7 @@ NAN, INF = float("nan"), float("inf")
     ("occupancy", {}, {(lv, "vehicles_density"): NAN for lv in EVERY_LEVEL}),
     ("kinematics", {}, {(lv, "vehicles_density"): 1e-310 for lv in EVERY_LEVEL}),   # 1 / density overflows
     ("kinematics", {"ego_spacing": NAN}, {}), ("kinematics", {"ego_spacing": INF}, {}),
+    ("kinematics", {"ego_spacing": -1}, {}),   # the ego starts before the road
     ("occupancy", {"ego_spacing": 1e17}, {})])   # finite, but far beyond the road the batch was verified on
 def test_a_level_placing_vehicles_off_the_road_is_refused(obs, base, densities):
     """highway-v0 fails on NaN positions, at reset or at the first step; the batch would run them on."""
@@ -383,7 +384,8 @@ def test_a_level_placing_vehicles_off_the_road_is_refused(obs, base, densities):
 
 @pytest.mark.parametrize("base, densities", [
     ({}, {("medium", "vehicles_count"): 45.0, ("high", "vehicles_density"): 0}),
-    ({"reward_speed_range": ["2e1", "3e1"]}, {("high", "vehicles_density"): 0})])
+    ({"reward_speed_range": ["2e1", "3e1"]}, {("high", "vehicles_density"): 0}),
+    ({"reward_speed_range": [20]}, {(lv, "vehicles_count"): 45.0 for lv in EVERY_LEVEL})])   # the scene fails first
 def test_a_mixed_slot_fails_first_as_its_medium_level_does(base, densities):
     """A mixed DrivingEnv is built on the medium level, whose reset also computes the speed reward term."""
     cfg, spec = changed_cfg(base=base, densities=densities), EnvSpec("mixed", "default", False)
