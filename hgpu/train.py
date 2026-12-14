@@ -17,6 +17,7 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import random
 import shutil
@@ -267,7 +268,7 @@ class GroupTrainer:
         return {"env": env, "agent": agent, "step": 0, "obs": obs,
                 "episode": [0] * n, "ret": torch.zeros(n, dtype=torch.float64, device=dev),
                 "length": torch.zeros(n, dtype=torch.int64, device=dev),
-                "speeds": torch.zeros(n, env.duration, dtype=torch.float64, device=dev),
+                "speeds": torch.zeros(n, max(1, math.ceil(env.duration)), dtype=torch.float64, device=dev),  # per step
                 "interventions": torch.zeros(n, dtype=torch.int64, device=dev),
                 "episodes": [[] for _ in self.runs], "curve": [[] for _ in self.runs],
                 "diag_sums": {}, "diag_counts": {}, "eval_seconds": 0.0, "train_seconds": 0.0, "resumes": 0}
@@ -319,6 +320,10 @@ class GroupTrainer:
                                      f"results/{self.scale}/superseded/ or restore the configuration")
             if finishing:
                 self._mark_done()
+            deleted = [r.run_id for r, d in zip(self.runs, self.dirs) if not is_done(d)]
+            if deleted:
+                raise ValueError(f"the folders of {deleted} were deleted after group {self.id} finished: train them "
+                                 f"again (python -m hgpu.train does)")
             return True
         if any(done):
             raise ValueError(f"group {self.id} has finished and unfinished runs: form groups from unfinished runs "
@@ -329,10 +334,11 @@ class GroupTrainer:
             self._start_fresh()
             st = self._new_state()
         else:
-            missing = [r.run_id for r, d in zip(self.runs, self.dirs) if not d.is_dir()]
-            if missing:
-                raise ValueError(f"group {self.id} is unfinished but the folders of {missing} are missing: put them "
-                                 f"back, or delete {self.ckpt} and {self.members} to train the whole group again")
+            missing = [r.run_id for r, d in zip(self.runs, self.dirs) if not config_matches(d, r, self.scale, self.cfg)]
+            if missing:   # src.train does not resume a run without its config.json either
+                raise ValueError(f"group {self.id} is unfinished but the folders of {missing} are missing or lost "
+                                 f"their config.json: put them back, or delete {self.ckpt} and {self.members} to "
+                                 f"train the whole group again")
             st["resumes"] += 1
             random.setstate(st["rng"]["random"])
             np.random.set_state(st["rng"]["numpy"])
