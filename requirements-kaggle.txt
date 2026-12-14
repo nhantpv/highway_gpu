@@ -1,0 +1,8 @@
+# Installed over Kaggle's image; torch stays Kaggle's own CUDA build.
+# highway-env, gymnasium and numpy decide the simulation's numbers: keep them at the laptop's versions.
+highway-env==1.12.2
+gymnasium==1.4.0
+numpy==2.5.5
+pandas==3.1.2
+PyYAML==6.0.4
+pytest==9.2.0

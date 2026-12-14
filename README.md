@@ -1,0 +1,45 @@
+# highway_gpu — train the m2_rl_project matrix many runs at a time (GPU or CPU)
+
+The m2_rl_project training (DDQN/PPO on `highway-v0` wrapped by `DrivingEnv`) rewritten so that **many runs train
+in lockstep in one batch**: one batched highway-v0 environment (PyTorch), one batched agent. Each run's folder is
+written exactly like `src/train.py` (config.json, train_episodes.csv, curve.csv, snapshots/, model.pt,
+timing.json, DONE), so m2_rl_project's evaluation and plotting code read it unchanged.
+
+`src/` and `configs/` here are read-only copies of m2_rl_project at tag `v1.0-frozen`. m2_rl_project itself is
+never touched.
+
+## How identical it is
+
+| Part | Identical to the original? | Verified by |
+|---|---|---|
+| Environment (`highway-v0` + `DrivingEnv`): resets, vehicle dynamics (IDM, MOBIL, bicycle model, collisions), observations (Kinematics, OccupancyGrid), rewards (default, A, B, C, C_wc*, *_scale), shield S0, penalty, step records, mixed density | **Bit for bit**, in `exact` mode, against highway-v0 on the same machine | `tests/test_scene.py`, `test_sim.py` (72 full episodes, every vehicle, every step), `test_env.py`, `test_mathops.py`; `python -m hgpu.selfcheck` |
+| Agents (DDQN, PPO) | Same algorithms, hyperparameters, initial weights and random streams. Updates equal **up to float rounding** (batched matrix products add in another order; a GPU rounds differently again) | `tests/test_agents.py` (batch = single runs within 1e-4) |
+| Training run (folders, curves, episodes) | Without learning: **bit for bit** equal to `src/train.py`. With learning: not bit-identical, because the agents round differently, so the trajectories part ways after the first updates; statistically the same procedure | `tests/test_train.py` |
+| Stop and resume | Continues **exactly** as an uninterrupted run (same machine, code and libraries) | `tests/test_train.py` |
+
+`exact` mode (default) evaluates sin, cos, tan, arctan, arcsin, power, sqrt and highway-env's BLAS products
+(2-vector dot, norm, the polygon rotation) with numpy, as highway-env does, so it follows the machine it runs on.
+`--fast` does all math in torch on the device: faster on a GPU, not bit-identical.
+
+The original adds reward terms with Python's `sum()`, which is compensated (Neumaier) since Python 3.12;
+the batched rewards follow the interpreter they run on.
+
+Not supported: TIMING runs (they measure one run on one CPU: train them with m2_rl_project's `src.train`).
+
+## Commands
+
+```bash
+python -m pytest -q                       # fast tests (about 30 min on the laptop); -m slow for the long ones
+python -m hgpu.selfcheck --device cuda    # replay the laptop's highway-v0 recording; PASS = bit-identical
+python -m hgpu.selfcheck --device cuda --live   # record highway-v0 on this machine, then replay it
+python -m hgpu.bench --algo ddqn --runs 8 32 73 --device cuda
+python -m hgpu.train --scale full --exp E1 E2 E3b E4b E5 E6 --algo ddqn --device cuda:0 --hours 11
+python scripts/package_kaggle.py          # dist/highway_gpu_kaggle.zip
+```
+
+`hgpu.train` groups the runs that can share a batch (same algorithm, observation, network shape and update
+schedule): part B is 149 runs in 3 groups (73 DDQN, 73 PPO, 3 DDQN with OccupancyGrid). A group is checkpointed
+(results/<scale>/hgpu_groups/) at every curve point, every 30 minutes and when `--hours` runs out; the same command
+continues it. A checkpoint is only resumed with the same code, libraries, configuration and device.
+
+See KAGGLE.md (Vietnamese) for running it on Kaggle.

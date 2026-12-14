@@ -217,7 +217,7 @@ class BatchEnv:
         """`crash_partner_position`: 0 none, 1 front, 2 rear, 3 side."""
         others = s.present & s.crashed & (self.sim.col > 0)
         dx, dy = s.x - s.x[:, :1], s.y - s.y[:, :1]
-        distance = torch.where(others, self.m.sqrt(dx * dx + dy * dy), INF)
+        distance = torch.where(others, self.m.norm2(dx, dy), INF)
         partner = torch.argmin(distance, dim=1, keepdim=True)
         lane_y = self.sim.lane_y[s.lane[:, 0]]
         lateral = (torch.gather(s.y, 1, partner)[:, 0] - lane_y) - (s.y[:, 0] - lane_y)
@@ -264,7 +264,7 @@ class BatchEnv:
         cos_h, sin_h = self.m.cos(s.heading), self.m.sin(s.heading)
         vx, vy = s.speed * cos_h, s.speed * sin_h
         dx, dy = s.x - s.x[:, :1], s.y - s.y[:, :1]
-        close = s.present & (self.sim.col > 0) & (self.m.sqrt(dx * dx + dy * dy) < PERCEPTION_DISTANCE) \
+        close = s.present & (self.sim.col > 0) & (self.m.norm2(dx, dy) < PERCEPTION_DISTANCE) \
             & (-2 * LENGTH < dx)
         key = torch.where(close, dx.abs(), INF)
         order = torch.sort(key, dim=1, stable=True).indices[:, :self.obs_count - 1]

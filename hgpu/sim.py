@@ -25,6 +25,7 @@ The rules mirrored, by highway-env source:
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
 
 import numpy as np
@@ -82,6 +83,38 @@ class MathOps:
     def sqrt(self, t):
         return self._numpy(np.sqrt, t) if self.exact else torch.sqrt(t)
 
+    # highway-env's 2-vector dot products, norms and polygon rotations go through BLAS, which may fuse
+    # multiply-adds on some CPUs: exact mode makes the same numpy calls, batched.
+    def dot2(self, ax, ay, bx, by):
+        """`np.dot` of the 2-vectors (ax, ay) and (bx, by), element-wise (broadcast)."""
+        if not self.exact:
+            return ax * bx + ay * by
+        ax, ay, bx, by = torch.broadcast_tensors(ax, ay, bx, by)
+        n = lambda t: t.detach().cpu().numpy()  # noqa: E731
+        a = np.stack([n(ax), n(ay)], -1).reshape(-1, 1, 2)
+        b = np.stack([n(bx), n(by)], -1).reshape(-1, 2, 1)
+        # numpy computes each (1x2) @ (2x1) item with DOUBLE_dot, the function behind `a.dot(b)`
+        return torch.from_numpy(np.matmul(a, b).reshape(ax.shape)).to(ax.device)
+
+    def norm2(self, x, y):
+        """`np.linalg.norm` of the 2-vectors (x, y): sqrt(v.dot(v))."""
+        if not self.exact:
+            return torch.sqrt(x * x + y * y)
+        return self._numpy(np.sqrt, self.dot2(x, y, x, y))
+
+    def corners(self, cos_h, sin_h, px, py):
+        """The four corners of `RoadObject.polygon` (rotation @ points, plus the position): xs, ys [..., 4]."""
+        if not self.exact:
+            xs = torch.stack([cos_h * cx + -sin_h * cy + px for cx, cy in CORNERS], -1)
+            ys = torch.stack([sin_h * cx + cos_h * cy + py for cx, cy in CORNERS], -1)
+            return xs, ys
+        c, s = cos_h.detach().cpu().numpy(), sin_h.detach().cpu().numpy()
+        rotation = np.empty(c.shape + (2, 2))
+        rotation[..., 0, 0], rotation[..., 0, 1], rotation[..., 1, 0], rotation[..., 1, 1] = c, -s, s, c
+        points = np.array(CORNERS).T   # built as polygon() builds it: a transposed 4x2 array
+        rotated = torch.from_numpy(np.matmul(rotation, points)).to(px.device)
+        return rotated[..., 0, :] + px[..., None], rotated[..., 1, :] + py[..., None]
+
 
 @dataclass
 class State:
@@ -125,9 +158,17 @@ def _div(a, b):
     return torch.div(torch.as_tensor(a, dtype=F64, device=like.device), torch.as_tensor(b, dtype=F64, device=like.device))
 
 
+COMPENSATED_SUM = sys.version_info >= (3, 12)   # CPython 3.12 made sum() of floats compensated (gh-100425)
+
+
 def py_sum(items):
-    """`sum(items)` of Python floats, element-wise: CPython 3.12+ adds them with Neumaier compensation."""
+    """`sum(items)` of Python floats, element-wise, as this interpreter adds them: left to right before
+    CPython 3.12, with Neumaier compensation since."""
     f = 0.0 + items[0]
+    if not COMPENSATED_SUM:
+        for x in items[1:]:
+            f = f + x
+        return f
     c = torch.zeros_like(f)
     for x in items[1:]:
         t = f + x
@@ -261,7 +302,8 @@ class Simulator:
     def _desired_gap(self, s: State, kin, e, f):
         """`IDMVehicle.desired_gap(e, f)` (projected), e and f index tensors of the same shape."""
         cos_h, sin_h, vx, vy = kin
-        dv = (_gather(vx, e) - _gather(vx, f)) * _gather(cos_h, e) + (_gather(vy, e) - _gather(vy, f)) * _gather(sin_h, e)
+        dv = self.m.dot2(_gather(vx, e) - _gather(vx, f), _gather(vy, e) - _gather(vy, f), _gather(cos_h, e),
+                         _gather(sin_h, e))
         ve = _gather(s.speed, e)
         return DISTANCE_WANTED + ve * TIME_WANTED + _div(ve * dv, GAP_DIVISOR)
 
@@ -424,52 +466,49 @@ class Simulator:
         if b.numel() == 0:
             return
         dx, dy, reach = dx[b, i, j], dy[b, i, j], reach[b, i, 0]
-        keep = ~(self.m.sqrt(dx * dx + dy * dy) > reach)
+        keep = ~(self.m.norm2(dx, dy) > reach)
         b, i, j = b[keep], i[keep], j[keep]
         if b.numel() == 0:
             return
         cos_h, sin_h = self.m.cos(s.heading), self.m.sin(s.heading)
 
-        def polygon(k):
-            c, sn, px, py = cos_h[b, k], sin_h[b, k], s.x[b, k], s.y[b, k]
-            xs = torch.stack([c * cx + -sn * cy + px for cx, cy in CORNERS], -1)
-            ys = torch.stack([sn * cx + c * cy + py for cx, cy in CORNERS], -1)
-            return xs, ys
-
         def displacement(k):
             return s.speed[b, k] * cos_h[b, k] * self.dt, s.speed[b, k] * sin_h[b, k] * self.dt
 
-        ax, ay = polygon(i)
-        bx, by = polygon(j)
+        ax, ay = self.m.corners(cos_h[b, i], sin_h[b, i], s.x[b, i], s.y[b, i])
+        bx, by = self.m.corners(cos_h[b, j], sin_h[b, j], s.x[b, j], s.y[b, j])
         dax, day = displacement(i)
         dbx, dby = displacement(j)
         centre_dx = _div(((ax[:, 0] + ax[:, 1]) + ax[:, 2]) + ax[:, 3], 4) - _div(((bx[:, 0] + bx[:, 1]) + bx[:, 2]) + bx[:, 3], 4)
         centre_dy = _div(((ay[:, 0] + ay[:, 1]) + ay[:, 2]) + ay[:, 3], 4) - _div(((by[:, 0] + by[:, 1]) + by[:, 2]) + by[:, 3], 4)
+        # The normals of the 8 edges (polygon a's, then b's) and every dot product the test needs, at once;
+        # the loop below only follows highway-env's order of comparisons.
+        nx = torch.cat([-ay.roll(-1, 1) + ay, -by.roll(-1, 1) + by], 1)
+        ny = torch.cat([ax.roll(-1, 1) - ax, bx.roll(-1, 1) - bx], 1)
+        norm = self.m.norm2(nx, ny)
+        nx, ny = _div(nx, norm), _div(ny, norm)
+        proj_a = self.m.dot2(ax[:, None, :], ay[:, None, :], nx[..., None], ny[..., None])
+        proj_b = self.m.dot2(bx[:, None, :], by[:, None, :], nx[..., None], ny[..., None])
+        velocity = self.m.dot2(nx, ny, (dax - dbx)[:, None], (day - dby)[:, None])
+        outward = self.m.dot2(centre_dx[:, None], centre_dy[:, None], nx, ny) > 0
         intersecting = torch.ones_like(b, dtype=torch.bool)
         will = torch.ones_like(intersecting)
         min_distance = torch.full_like(dax, math.inf)
         axis_x, axis_y = torch.zeros_like(dax), torch.zeros_like(dax)
-        for px, py in ((ax, ay), (bx, by)):
-            for m in range(4):
-                nx = -py[:, (m + 1) % 4] + py[:, m]
-                ny = px[:, (m + 1) % 4] - px[:, m]
-                norm = self.m.sqrt(nx * nx + ny * ny)
-                nx, ny = _div(nx, norm), _div(ny, norm)
-                proj_a, proj_b = ax * nx[:, None] + ay * ny[:, None], bx * nx[:, None] + by * ny[:, None]
-                min_a, max_a = proj_a.amin(-1), proj_a.amax(-1)
-                min_b, max_b = proj_b.amin(-1), proj_b.amax(-1)
-                gap = torch.where(min_a < min_b, min_b - max_a, min_a - max_b)
-                intersecting = intersecting & ~(gap > 0)
-                velocity_projection = nx * (dax - dbx) + ny * (day - dby)
-                min_a = torch.where(velocity_projection < 0, min_a + velocity_projection, min_a)
-                max_a = torch.where(velocity_projection < 0, max_a, max_a + velocity_projection)
-                gap = torch.where(min_a < min_b, min_b - max_a, min_a - max_b)
-                will = will & ~(gap > 0)
-                closer = gap.abs() < min_distance
-                min_distance = torch.where(closer, gap.abs(), min_distance)
-                outward = centre_dx * nx + centre_dy * ny > 0
-                axis_x = torch.where(closer, torch.where(outward, nx, -nx), axis_x)
-                axis_y = torch.where(closer, torch.where(outward, ny, -ny), axis_y)
+        for m in range(8):
+            min_a, max_a = proj_a[:, m].amin(-1), proj_a[:, m].amax(-1)
+            min_b, max_b = proj_b[:, m].amin(-1), proj_b[:, m].amax(-1)
+            gap = torch.where(min_a < min_b, min_b - max_a, min_a - max_b)
+            intersecting = intersecting & ~(gap > 0)
+            velocity_projection = velocity[:, m]
+            min_a = torch.where(velocity_projection < 0, min_a + velocity_projection, min_a)
+            max_a = torch.where(velocity_projection < 0, max_a, max_a + velocity_projection)
+            gap = torch.where(min_a < min_b, min_b - max_a, min_a - max_b)
+            will = will & ~(gap > 0)
+            closer = gap.abs() < min_distance
+            min_distance = torch.where(closer, gap.abs(), min_distance)
+            axis_x = torch.where(closer, torch.where(outward[:, m], nx[:, m], -nx[:, m]), axis_x)
+            axis_y = torch.where(closer, torch.where(outward[:, m], ny[:, m], -ny[:, m]), axis_y)
 
         # Impacts: assigned, not added, so each vehicle keeps the one of its last pair in loop order.
         w = will.nonzero(as_tuple=True)[0]
