@@ -2,15 +2,17 @@
 import copy
 import dataclasses
 import json
+import pathlib
 
 import pandas as pd
 import pytest
 import torch
 
 import hgpu.train as htrain
+from hgpu.agents import BatchDDQN
 from hgpu.train import GroupTrainer, make_groups
 from src.config import RunSpec, Scale, load_config
-from src.train import config_matches, run_dir, train_run
+from src.train import config_matches, is_done, run_dir, train_run
 
 TOTAL = 100
 
@@ -116,7 +118,7 @@ def test_a_checkpoint_from_other_code_is_not_resumed(tmp_path, monkeypatch):
     cfg = tiny_cfg(learning_starts=10)
     group = RUNS[:2]
     assert not GroupTrainer(group, "tiny", cfg, tmp_path).run(until_step=20)
-    monkeypatch.setattr(htrain, "code_hash", lambda: "other code")
+    monkeypatch.setattr(htrain, "CODE_HASH", "other code")
     with pytest.raises(ValueError, match="code"):
         GroupTrainer(group, "tiny", cfg, tmp_path).run()
 
@@ -126,3 +128,65 @@ def test_progress_of_another_group_is_never_dropped(tmp_path):
     assert not GroupTrainer(RUNS[:2], "tiny", cfg, tmp_path).run(until_step=20)
     with pytest.raises(ValueError, match="another group"):
         GroupTrainer(RUNS[:1], "tiny", cfg, tmp_path).run()
+
+
+SEEDS = [RunSpec("ddqn", "C", "medium", "shield", "default", "kinematics", s) for s in (0, 1)]
+
+
+@pytest.mark.parametrize("algo", ["ddqn", "ppo"])
+def test_loading_a_checkpoint_keeps_cpu_state_on_the_cpu(tmp_path, algo):
+    """On a GPU, the random generators and diagnostics kept on the CPU must stay there: the meta device stands
+    in for the GPU."""
+    cfg = tiny_cfg(learning_starts=10, n_steps=16)
+    run = RunSpec(algo, "C", "medium", "shield", "default", "kinematics", 0)
+    assert not GroupTrainer([run], "tiny", cfg, tmp_path).run(until_step=40)
+    trainer = GroupTrainer([run], "tiny", cfg, tmp_path)
+    trainer.device = torch.device("meta")
+    trainer._resume_problem = lambda payload: None
+    payload = trainer._load()
+    assert payload["rng"]["torch"].device.type == "cpu"
+    assert payload["diag_sums"] and all(v.device.type == "cpu" for v in payload["diag_sums"].values())
+
+
+def test_a_checkpoint_records_the_code_the_process_loaded(tmp_path, monkeypatch):
+    cfg = tiny_cfg()
+    loaded = htrain.CODE_HASH   # hashed when the module was imported
+    trainer = GroupTrainer(SEEDS[:1], "tiny", cfg, tmp_path)
+    monkeypatch.setattr(htrain, "code_hash", lambda: "edited on disk while training")
+    assert not trainer.run(until_step=20)
+    assert torch.load(trainer.ckpt, weights_only=False)["code_hash"] == loaded
+
+
+def test_a_group_continues_whatever_order_its_runs_come_in(tmp_path):
+    cfg = tiny_cfg(learning_starts=10)
+    assert GroupTrainer(SEEDS, "tiny", cfg, tmp_path / "whole").run()
+    assert not GroupTrainer(SEEDS, "tiny", cfg, tmp_path / "stopped").run(until_step=60)
+    assert GroupTrainer(SEEDS[::-1], "tiny", cfg, tmp_path / "stopped").run()
+    for run in SEEDS:
+        assert_same_outputs(outputs(tmp_path / "whole", run), outputs(tmp_path / "stopped", run))
+
+
+@pytest.mark.parametrize("fail_at", ["model", "done"])
+def test_an_interrupted_finish_is_completed_by_the_same_command(tmp_path, monkeypatch, fail_at):
+    cfg = tiny_cfg(learning_starts=10)
+    assert GroupTrainer(SEEDS, "tiny", cfg, tmp_path / "whole").run()
+    root = tmp_path / "stopped"
+    assert not GroupTrainer(SEEDS, "tiny", cfg, root).run(until_step=60)
+    second = run_dir(root, "tiny", SEEDS[1].run_id)
+    with monkeypatch.context() as m:
+        if fail_at == "model":
+            save_run = BatchDDQN.save_run
+            m.setattr(BatchDDQN, "save_run",
+                      lambda self, r, f: (_ for _ in ()).throw(OSError("disk full")) if r == 1 else save_run(self, r, f))
+        else:
+            write_text = pathlib.Path.write_text
+            m.setattr(pathlib.Path, "write_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+                      if self == second / "DONE" else write_text(self, *a, **k))
+        with pytest.raises(OSError):
+            GroupTrainer(SEEDS, "tiny", cfg, root).run()
+    for group in htrain.plan_groups(SEEDS, "tiny", cfg, root, max_runs=64):
+        assert GroupTrainer(group, "tiny", cfg, root).run()
+    for run in SEEDS:
+        assert is_done(run_dir(root, "tiny", run.run_id))
+        assert_same_outputs(outputs(tmp_path / "whole", run), outputs(root, run))
+    assert not list((root / "tiny" / htrain.GROUPS).iterdir())

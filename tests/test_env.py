@@ -1,5 +1,6 @@
 """The batched environment reproduces the project's DrivingEnv around highway-v0, bit for bit: observations,
 rewards, episode ends and step records, through seeded and unseeded resets."""
+import dataclasses
 import math
 
 import numpy as np
@@ -120,3 +121,30 @@ def test_py_sum_adds_left_to_right_before_python_3_12(monkeypatch):
         got = sim.py_sum([torch.tensor([v], dtype=torch.float64) for v in row]).item()
         want = functools.reduce(operator.add, row, 0)
         assert got == want and math.copysign(1, got) == math.copysign(1, want), (row, got, want)
+
+
+UNSUPPORTED = [("base", "policy_frequency", 2), ("low", "duration", 10), ("high", "collision_reward", -2),
+               ("base", "other_vehicles_type", "highway_env.vehicle.behavior.AggressiveVehicle"),
+               ("base", "action", {"type": "DiscreteMetaAction", "target_speeds": [20, 30]}),
+               ("base", "offroad_terminal", True), ("base", "neighbour_vehicles_connected_lanes", True),
+               ("kinematics", "see_behind", True), ("kinematics", "clip", False),
+               ("kinematics", "features_range", {"x": [-100, 100]}), ("kinematics", "order", "shuffled"),
+               ("occupancy", "grid_step", [2, 2]), ("occupancy", "as_image", True)]
+
+
+@pytest.mark.parametrize("where, key, value", UNSUPPORTED)
+def test_settings_the_batch_does_not_reproduce_are_refused(where, key, value):
+    cfg = load_config()
+    base, densities = dict(cfg.env_base), {k: dict(v) for k, v in cfg.densities.items()}
+    observations = {k: dict(v) for k, v in cfg.observations.items()}
+    (base if where == "base" else observations[where] if where in observations else densities[where])[key] = value
+    cfg = dataclasses.replace(cfg, env_base=base, densities=densities, observations=observations)
+    obs = where if where in observations else "kinematics"
+    with pytest.raises(ValueError, match=key):
+        BatchEnv(cfg, [EnvSpec("mixed", "default", False, obs)])
+
+
+def test_the_projects_settings_are_accepted():
+    cfg = load_config()
+    for obs in cfg.observations:
+        BatchEnv(cfg, [EnvSpec(d, "default", False, obs) for d in ("low", "medium", "high", "mixed")])

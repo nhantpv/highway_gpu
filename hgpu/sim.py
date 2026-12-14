@@ -147,8 +147,9 @@ def _clip(t, lo, hi):
 
 
 def _not_zero(t, eps=1e-2):
-    """`utils.not_zero`."""
-    return torch.where(t.abs() > eps, t, torch.where(t >= 0, eps, -eps))
+    """`utils.not_zero`. eps as a tensor of t's dtype: torch.where of two Python floats would round it to float32."""
+    e = torch.full_like(t, eps)
+    return torch.where(t.abs() > eps, t, torch.where(t >= 0, e, -e))
 
 
 def _div(a, b):

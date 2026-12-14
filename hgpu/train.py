@@ -58,6 +58,9 @@ def code_hash() -> str:
     return h.hexdigest()
 
 
+CODE_HASH = code_hash()   # the code this process loaded: edits made while it trains do not count
+
+
 def code_version() -> dict:
     """The highway_gpu commit: from git, or from the VERSION file of a package made without git."""
     try:
@@ -148,7 +151,7 @@ class GroupTrainer:
                  device: str | torch.device = "cpu", exact: bool = True):
         if len(make_groups(runs, cfg, max_runs=len(runs))) != 1:
             raise ValueError("these runs cannot share a batch: form the groups with make_groups")
-        self.runs, self.scale, self.cfg = list(runs), scale, cfg
+        self.runs, self.scale, self.cfg = sorted(runs, key=lambda r: r.run_id), scale, cfg   # one row order
         self.root, self.device, self.exact = Path(results_root), torch.device(device), exact
         self.sc = cfg.scales[scale]
         if self.sc.total_steps is None:
@@ -179,12 +182,13 @@ class GroupTrainer:
                                  f"before), or delete {path} and {path.with_suffix('.pt')} to give its progress up")
 
     def _resume_problem(self, payload: dict) -> str | None:
-        if payload["code_hash"] != code_hash():
+        if payload["code_hash"] != CODE_HASH:
             return "the code changed since the group started"
         versions = library_versions()
         if payload["versions"] != versions:
             return f"the library versions changed ({payload['versions']} then, {versions} now)"
-        if payload["compared"] != json.loads(json.dumps(self._compared())):
+        if payload["run_ids"] != [r.run_id for r in self.runs] or \
+                payload["compared"] != json.loads(json.dumps(self._compared())):
             return "the configuration changed"
         if payload["device"] != str(self.device) or payload["exact"] != self.exact:
             return f"it ran on {payload['device']} (exact={payload['exact']}); resume it there"
@@ -194,7 +198,7 @@ class GroupTrainer:
         if not self.ckpt.exists():
             return None
         try:
-            payload = torch.load(self.ckpt, weights_only=False, map_location=self.device)
+            payload = torch.load(self.ckpt, weights_only=False)   # each tensor back on the device it was saved on
             reason = self._resume_problem(payload)
         except Exception as e:  # a garbled file can fail in many ways
             reason = f"the checkpoint cannot be read ({type(e).__name__}: {e})"
@@ -213,7 +217,7 @@ class GroupTrainer:
                 shutil.rmtree(d)
         state = code_version()
         trainer = {"name": "hgpu", "group": self.id, "group_runs": [r.run_id for r in self.runs],
-                   "device": str(self.device), "exact": self.exact, "code_hash": code_hash()}
+                   "device": str(self.device), "exact": self.exact, "code_hash": CODE_HASH}
         for run, d in zip(self.runs, self.dirs):
             d.mkdir(parents=True)
             config = {"run_id": run.run_id, "run": dataclasses.asdict(run), "scale": self.scale,
@@ -246,7 +250,7 @@ class GroupTrainer:
                 "curve.csv": pd.DataFrame(st["curve"][r])}
 
     def _save_checkpoint(self, st: dict, trained: float) -> None:
-        payload = {"code_hash": code_hash(), "versions": library_versions(),
+        payload = {"code_hash": CODE_HASH, "versions": library_versions(),
                    "compared": json.loads(json.dumps(self._compared())), "run_ids": [r.run_id for r in self.runs],
                    "device": str(self.device), "exact": self.exact, **st, "train_seconds": trained,
                    "rng": {"random": random.getstate(), "numpy": np.random.get_state(),
@@ -263,7 +267,17 @@ class GroupTrainer:
                       "resumes": st["resumes"], "group_runs": len(self.runs)}
             _write_atomically(d / "timing.json",
                               lambda f, t=timing: f.write(json.dumps(t, indent=2).replace("\n", os.linesep).encode()))
-            (d / "DONE").write_text("", encoding="utf-8")
+        members = {"runs": [r.run_id for r in self.runs], "finished": True}   # every run's files are written
+        _write_atomically(self.members, lambda f: f.write(json.dumps(members, indent=2).encode()))
+        self._mark_done()
+
+    def _finishing(self) -> bool:
+        return self.members.exists() and json.loads(self.members.read_text(encoding="utf-8")).get("finished", False)
+
+    def _mark_done(self) -> None:
+        for d in self.dirs:
+            if not is_done(d):
+                (d / "DONE").write_text("", encoding="utf-8")
         for path in (self.ckpt, self.ckpt.with_name(self.ckpt.name + ".tmp"), self.members):
             try:
                 path.unlink(missing_ok=True)
@@ -276,11 +290,14 @@ class GroupTrainer:
         """Train until the end (True), or until `hours` have passed or `until_step` is done (False, after a
         checkpoint: the same call continues the group)."""
         done = [is_done(d) for d in self.dirs]
-        if all(done):
-            for run, d in zip(self.runs, self.dirs):
-                if not config_matches(d, run, self.scale, self.cfg):
+        finishing = self._finishing()   # a finish stopped after every run's files were written: only DONE is missing
+        if all(done) or finishing:
+            for run, d, finished in zip(self.runs, self.dirs, done):
+                if finished and not config_matches(d, run, self.scale, self.cfg):
                     raise ValueError(f"{run.run_id} finished with a different configuration: move it to "
                                      f"results/{self.scale}/superseded/ or restore the configuration")
+            if finishing:
+                self._mark_done()
             return True
         if any(done):
             raise ValueError(f"group {self.id} has finished and unfinished runs: form groups from unfinished runs "
@@ -395,6 +412,22 @@ def pending_runs(runs: Sequence[RunSpec], scale: str, cfg: ProjectConfig, result
     return out
 
 
+def plan_groups(runs: Sequence[RunSpec], scale: str, cfg: ProjectConfig, results_root: Path,
+                max_runs: int) -> list[list[RunSpec]]:
+    """First the unfinished groups on disk whose runs are all asked for, as they were formed (so a group
+    continues whatever else is asked), then groups of the other unfinished runs."""
+    by_id = {r.run_id: r for r in runs}
+    groups_dir = Path(results_root) / scale / GROUPS
+    groups, taken = [], set()
+    for path in sorted(groups_dir.glob("*.json")) if groups_dir.is_dir() else []:
+        members = json.loads(path.read_text(encoding="utf-8"))["runs"]
+        if all(m in by_id for m in members):
+            groups.append([by_id[m] for m in members])
+            taken.update(members)
+    rest = pending_runs([r for r in runs if r.run_id not in taken], scale, cfg, results_root)
+    return groups + make_groups(rest, cfg, max_runs)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train runs of the experiment matrix in lockstep groups.")
     parser.add_argument("--scale", required=True)
@@ -417,9 +450,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if timing:
         print(f"skipping {len(timing)} TIMING runs: they measure one run on one CPU, train them with src.train")
     runs = [r for r in runs if r.variant != TIMING_VARIANT and (args.algo is None or r.algo == args.algo)]
-    runs = pending_runs(runs, args.scale, cfg, Path(args.results))
-    groups = make_groups(runs, cfg, args.max_runs)
-    print(f"{len(runs)} runs to train in {len(groups)} groups on {args.device}", flush=True)
+    groups = plan_groups(runs, args.scale, cfg, Path(args.results), args.max_runs)
+    print(f"{sum(map(len, groups))} runs to train in {len(groups)} groups on {args.device}", flush=True)
     start = time.perf_counter()
     for i, group in enumerate(groups, 1):
         left = None if args.hours is None else args.hours - (time.perf_counter() - start) / 3600

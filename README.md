@@ -24,7 +24,11 @@ never touched.
 The original adds reward terms with Python's `sum()`, which is compensated (Neumaier) since Python 3.12;
 the batched rewards follow the interpreter they run on.
 
-Not supported: TIMING runs (they measure one run on one CPU: train them with m2_rl_project's `src.train`).
+Not supported: TIMING runs (they measure one run on one CPU: train them with m2_rl_project's `src.train`), and any
+highway-v0 setting the batch does not reproduce (for example `policy_frequency` other than 1, other vehicle types,
+action or observation options other than their defaults, or `duration` and reward settings that differ between
+the density levels of one batch): `BatchEnv` refuses them with a ValueError naming the setting, instead of
+silently simulating something else.
 
 ## Commands
 
