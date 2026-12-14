@@ -353,3 +353,13 @@ def test_a_shared_setting_of_another_type_in_some_level_is_refused():
                       densities={("low", "right_lane_reward"): 1, ("high", "right_lane_reward"): 1.0})
     with pytest.raises(ValueError, match="right_lane_reward"):
         BatchEnv(cfg, [EnvSpec("low", "default", False), EnvSpec("high", "default", False)])
+
+
+@pytest.mark.parametrize("value, error", [(["2e1", "3e1"], TypeError), ([20], IndexError)])
+def test_a_speed_range_highway_v0_cannot_reset_with_fails_when_the_batch_is_built(value, error):
+    """highway-v0's reset computes the reward terms for its info, so src.train fails before it writes anything."""
+    cfg, spec = changed_cfg(base={"reward_speed_range": value}), EnvSpec("medium", "default", False)
+    with pytest.raises(error):
+        make_env(spec, cfg)
+    with pytest.raises(error):
+        BatchEnv(cfg, [spec])
