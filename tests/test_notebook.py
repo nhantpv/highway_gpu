@@ -191,9 +191,12 @@ def test_a_removal_cut_short_leaves_no_partial_results(tmp_path):
 @pytest.mark.parametrize("hours_ago", [5, 30])
 def test_a_start_time_left_by_an_earlier_session_is_ignored(tmp_path, hours_ago):
     """Kaggle's "Persistence: Files" carries /kaggle/working over to the next interactive session, which may have
-    ended early."""
+    ended early; /tmp starts empty."""
     root = fake_kaggle(tmp_path)
-    Path(root, "working", "session_start").write_text(repr(time.time() - hours_ago * 3600))
+    started = Path(run_first_cell(root)["STARTED"])
+    started.write_text(repr(time.time() - hours_ago * 3600))   # the earlier session's start, wherever it is kept
+    shutil.rmtree(Path(root, "tmp"))
+    Path(root, "tmp").mkdir()                                    # the next session
     assert time.time() - run_first_cell(root)["SESSION_START"] < 60
 
 

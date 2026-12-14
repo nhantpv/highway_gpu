@@ -37,13 +37,9 @@ def outputs(root, run):
             "snapshot": torch.load(d / "snapshots" / "step_50.pt", weights_only=True), "dir": d}
 
 
-def assert_same_outputs(a, b, diag=True):
+def assert_same_outputs(a, b):
     pd.testing.assert_frame_equal(a["episodes"], b["episodes"], check_exact=True)
-    curve_a, curve_b = a["curve"], b["curve"]
-    if not diag:
-        curve_a = curve_a[[c for c in curve_a.columns if not c.startswith("diag_")]]
-        curve_b = curve_b[[c for c in curve_b.columns if not c.startswith("diag_")]]
-    pd.testing.assert_frame_equal(curve_a, curve_b, check_exact=True)
+    pd.testing.assert_frame_equal(a["curve"], b["curve"], check_exact=True)
     for key in ("model", "snapshot"):
         for net, state in a[key].items():
             for name, value in state.items():
