@@ -1,5 +1,8 @@
 # highway_gpu — train the m2_rl_project matrix many runs at a time (GPU or CPU)
 
+m2_rl_project is published as [SIA_RL_Project](https://github.com/nhantpv/SIA_RL_Project): it holds the experiment, the
+evaluation, the results and the report. Its 149 `full` runs were trained with this repository at commit `aca6942`.
+
 The m2_rl_project training (DDQN/PPO on `highway-v0` wrapped by `DrivingEnv`) rewritten so that **many runs train
 in lockstep in one batch**: one batched highway-v0 environment (PyTorch), one batched agent. Each run's folder is
 written exactly like `src/train.py` (config.json, train_episodes.csv, curve.csv, snapshots/, model.pt,
@@ -51,3 +54,7 @@ continues it. A checkpoint is only resumed with the same code, libraries, config
 
 See KAGGLE.md (Vietnamese) for running it on Kaggle. Between Kaggle sessions the notebook keeps the results as one
 tar file (`python -m hgpu.kaggle pack|unpack|done`), because a Kaggle output holds a limited number of files.
+
+## Third-party code
+
+The simulation follows highway-env (MIT License); see `THIRD_PARTY_NOTICES.md`.
