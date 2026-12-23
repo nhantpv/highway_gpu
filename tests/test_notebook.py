@@ -165,7 +165,7 @@ def test_the_training_stops_in_time_for_the_session_limit(tmp_path):
     namespace["SESSION_START"] -= 2 * 3600
     commands = run_train_cell(namespace)
     hours = [float(c[c.index("--hours") + 1]) for c in commands]
-    assert len(hours) == 2 and all(8.9 < h <= 9.0 for h in hours)
+    assert len(hours) == 3 and all(8.9 < h <= 9.0 for h in hours)   # DDQN, PPO and the E6 group
 
 
 def test_a_kernel_restart_keeps_the_session_start(tmp_path):
