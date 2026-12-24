@@ -52,8 +52,26 @@ schedule): part B is 149 runs in 3 groups (73 DDQN, 73 PPO, 3 DDQN with Occupanc
 (results/<scale>/hgpu_groups/) at every curve point, every 30 minutes and when `--hours` runs out; the same command
 continues it. A checkpoint is only resumed with the same code, libraries, configuration and device.
 
-See KAGGLE.md (Vietnamese) for running it on Kaggle. Between Kaggle sessions the notebook keeps the results as one
-tar file (`python -m hgpu.kaggle pack|unpack|done`), because a Kaggle output holds a limited number of files.
+## Running on Kaggle (2×T4)
+
+1. Build the package with `python scripts/package_kaggle.py` and upload `dist/highway_gpu_kaggle.zip` as a private dataset.
+   Keep that dataset unchanged until every run is done: a checkpoint only continues with the same code.
+2. Import `kaggle_notebook.ipynb`. Set **Accelerator: GPU T4 x2**, **Internet: On** and **Environment: Pin to original
+   environment**, and add the dataset as an input.
+3. First session: set `FIRST_SESSION = True` in the first cell. Later sessions: set it back to `False` and add the output of
+   the latest version of the notebook as an input, and only that one.
+4. Use **Save Version → Save & Run All**. Training stops 11 hours after the session started and packs the results into
+   `results.tar`. Repeat until the last cell reports all 149 runs done.
+
+After each session, check the three `exit code` lines of the training cell. If one is not 0, read the end of the logs printed
+by the last cell; the progress is still in `results.tar`, and the `hgpu_groups` files in it must not be deleted.
+
+`selfcheck --live` must PASS, otherwise the notebook stops. The check against the laptop's recording is expected to FAIL on
+Kaggle: highway-v0 itself gives different last digits on Linux and Windows. When every run is done, copy
+`results/full/runs/` into m2_rl_project for evaluation.
+
+Between sessions the notebook keeps the results as one tar file (`python -m hgpu.kaggle pack|unpack|done`), because a Kaggle
+output holds a limited number of files.
 
 ## Third-party code
 
