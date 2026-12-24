@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ["README.md", "KAGGLE.md", "pytest.ini", "requirements-kaggle.txt", "kaggle_notebook.ipynb", "hgpu/reference.npz"]
+FILES = ["README.md", "pytest.ini", "requirements-kaggle.txt", "kaggle_notebook.ipynb", "hgpu/reference.npz"]
 CODE_DIRS = ("hgpu", "src", "configs")
 TREES = [("hgpu", "*.py"), ("src", "*.py"), ("configs", "*.yaml"), ("tests", "*.py")]
 
