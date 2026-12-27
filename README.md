@@ -1,8 +1,10 @@
 # highway_gpu — train the m2_rl_project matrix many runs at a time (GPU or CPU)
 
 m2_rl_project is published as [SIA_RL_Project](https://github.com/nhantpv/SIA_RL_Project): it holds the experiment, the
-evaluation, the results and the report. Its 149 `full` runs were trained with this repository at commit `231b76f`
-(recorded in the results as `aca6942`; the commit messages were edited later, the files were not).
+evaluation, the results and an earlier version of the report (the submitted report is a PDF). Its 149 `full` runs were
+trained with this repository at commit `231b76f` (recorded in the results as `aca6942`; the commit messages were edited
+later, the files were not). The episodes in its `report/shield_control/` were run with this repository's simulator in
+exact mode; `report/shield_control/scripts/simulate.py` there runs them again.
 
 The m2_rl_project training (DDQN/PPO on `highway-v0` wrapped by `DrivingEnv`) rewritten so that **many runs train
 in lockstep in one batch**: one batched highway-v0 environment (PyTorch), one batched agent. Each run's folder is
